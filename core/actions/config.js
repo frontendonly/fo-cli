@@ -1,4 +1,5 @@
 const envVar = require('../env');
+const { log } = require('../ui');
 /**
  * variable --env.default=prod|local
  * variable --env.local.apiHosts=""
@@ -32,7 +33,8 @@ class Config {
             }
         });
     
-        console.log(flatten.join('\n'));
+        log.title('Config:');
+        log.list(flatten);
     }
     
     static async unset(){

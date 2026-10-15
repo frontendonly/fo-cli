@@ -5,6 +5,7 @@ const utils = require('../utils');
 const foJson = utils.foJson.get();
 const { prompt } = require('../prompt');
 const { args } = require('../env');
+const { log } = require('../ui');
 
 const getSitesInfo = (orgAndApp, fallback = null, name) => {
     const siteObject = foJson[orgAndApp.organisation].apps[orgAndApp.appName].sites;
@@ -64,8 +65,7 @@ const compressionDetailsQuestions = [
 const promptSiteName = async (orgAndApp, blankInput) => {
     const sites = Object.keys(getSitesInfo(orgAndApp, {}));
     if (!blankInput && !sites.length) {
-        console.log('No sites created..');
-        process.exit(0);
+        throw new Error('No sites created - create one with "foctl sites new"');
     }
 
     const { name } = await prompt(blankInput ? ({
@@ -84,12 +84,12 @@ const promptSiteName = async (orgAndApp, blankInput) => {
 }
 
 /**
- * 
- * @param {*} orgAndApp 
- * @param {*} name 
- * @param {*} remove 
- * @param {*} config 
- * @param {*} skipSave 
+ *
+ * @param {*} orgAndApp
+ * @param {*} name
+ * @param {*} remove
+ * @param {*} config
+ * @param {*} skipSave
  */
 function updateSiteInfo(orgAndApp, name, remove, config, skipSave = false) {
     const appData = foJson[orgAndApp.organisation].apps[orgAndApp.appName];
@@ -122,17 +122,17 @@ class Sites {
         }
     };
     /**
-     * 
-     * @param {*} organisation 
-     * @param {*} appName 
-     * @returns 
+     *
+     * @param {*} organisation
+     * @param {*} appName
+     * @returns
      */
     static async deploy(orgAndApp) {
         const name = await promptSiteName(orgAndApp);
         const siteObject = getSitesInfo(orgAndApp, null, name);
         const answers = await uploadQuestions(siteObject.version);
         const handleResponse = res => {
-            console.log(res.message);
+            log.plain(res.message);
             if (answers.compress) {
                 // cleanup by removing the compressed file
                 fs.unlinkSync(answers.filePath);
@@ -141,11 +141,11 @@ class Sites {
 
         const upload = () => {
             if (!fs.existsSync(answers.filePath)) {
-                console.log("file doesn't exists");
+                log.error("File doesn't exists");
                 return null;
             }
 
-            console.log('deploying artefact....');
+            log.step('Deploying artefact....');
             const payLoad = {
                 formData: {
                     'files[]': fs.createReadStream(answers.filePath),
@@ -167,13 +167,13 @@ class Sites {
         if (answers.compress) {
             const compressionDetails = await prompt(compressionDetailsQuestions);
             const archiver = require('../archiver');
-            console.log(`> compressing dist from ${compressionDetails.dirPath} -> ${answers.filePath}`)
+            log.step(`Compressing dist from ${compressionDetails.dirPath} -> ${answers.filePath}`)
             archiver({
                 filePath: answers.filePath,
                 destPath: answers.version,
                 ...compressionDetails
             }).then(upload, err => {
-                console.error(`Error compressing file: ${err}`);
+                log.error(`Error compressing file: ${err}`);
             });
         } else {
             upload();
@@ -183,11 +183,11 @@ class Sites {
     static async new(orgAndApp) {
         const name = await promptSiteName(orgAndApp, true);
         const response = await httpClient('PUT', '/sites/create', { name }, orgAndApp)
-            .catch(err => console.log(err));
+            .catch(log.fail);
 
         if (response) {
             updateSiteInfo(orgAndApp, name, false, response);
-            console.log(`${name} site created successfully!`);
+            log.success(`${name} site created successfully!`);
         }
     }
 
@@ -195,16 +195,16 @@ class Sites {
         const name = await promptSiteName(orgAndApp);
 
         const response = await httpClient('DELETE', '/sites/remove', { name }, orgAndApp)
-            .catch(err => console.log(err))
+            .catch(log.fail)
         if (response) {
             updateSiteInfo(orgAndApp, name, true);
-            console.log(`${name} site deleted successfully!`);
+            log.success(`${name} site deleted successfully!`);
         }
     }
 
     static async load(orgAndApp) {
         const response = await httpClient('GET', '/sites/list', null, orgAndApp)
-            .catch(err => console.log(err))
+            .catch(log.fail)
         if (response) {
             const sitesObject = getSitesInfo(orgAndApp);
             const siteNames = Object.keys(sitesObject);
@@ -218,11 +218,11 @@ class Sites {
             siteNames.forEach(name => {
                 if (!loaded.includes(name)) {
                     delete sitesObject[name];
-                    console.log(`Removing ${name} site`);
+                    log.step(`Removing ${name} site`);
                 }
             });
             utils.foJson.set(foJson);
-            console.log('Site repository updated successfully!');
+            log.success('Site repository updated successfully!');
         }
     }
 
@@ -231,33 +231,34 @@ class Sites {
         const sitesObject = getSitesInfo(orgAndApp);
         if (newName && sitesObject) {
             if (sitesObject[newName]) {
-                return console.log(`Sitename already exists, please enter a different name`);
+                return log.error(`Sitename already exists, please enter a different name`);
             }
 
             const response = await httpClient('PUT', '/sites/rename', {
                 current: name,
                 new: newName
-            }, orgAndApp).catch(console.log);
+            }, orgAndApp).catch(log.fail);
 
             if (response) {
                 sitesObject[newName] = sitesObject[name];
                 delete sitesObject[name];
                 utils.foJson.set(foJson);
-                return console.log(`Site ${name} renamed -> ${newName}`);
+                return log.success(`Site ${name} renamed -> ${newName}`);
             }
         }
     }
 
     static async list(orgAndApp) {
         const sitesObject = getSitesInfo(orgAndApp, {});
-        const sites = Object.keys(sitesObject).map(site => `+ ${site} . ${sitesObject[site].active ? 'on' : 'off'}line`);
-        console.log(sites.join('\n'));
+        const sites = Object.keys(sitesObject).map(site => `${site} . ${sitesObject[site].active ? 'on' : 'off'}line`);
+        log.title('Sites:');
+        log.list(sites);
     }
 
     /**
      * use --configPath=FILE_PATH to upload config from a file
-     * @param {*} organisation 
-     * @param {*} appName 
+     * @param {*} organisation
+     * @param {*} appName
      */
     static async push_config(orgAndApp) {
         const name = await promptSiteName(orgAndApp);
@@ -271,14 +272,14 @@ class Sites {
         }
 
         const response = await httpClient('PUT', '/sites/update', { name, configMap: postData.configMap, configOnly: true }, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
         if (response && response.update) {
-            console.log(`Site config updated`);
+            log.success(`Site config updated`);
             utils.foJson.set(foJson);
             return;
         }
 
-        console.log(`Failed to update site config, please try again`);
+        log.error(`Failed to update site config, please try again`);
     }
 
     static async drop_artefact(orgAndApp) {
@@ -295,11 +296,11 @@ class Sites {
             }]);
 
             const response = await httpClient('DELETE', '/sites/remove/version', { site, version }, orgAndApp)
-                .catch(console.log);
+                .catch(log.fail);
             if (response) {
                 delete siteObject._versions[version];
                 // remove the site from version list
-                console.log(`Site artefact removed`);
+                log.success(`Site artefact removed`);
                 utils.foJson.set(foJson);
                 return;
             }

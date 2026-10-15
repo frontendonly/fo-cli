@@ -1,4 +1,5 @@
 const inquirer = require('inquirer');
+const { log } = require('./ui');
 
 exports.editor = async (data, name) => {
     const isJson = data && (typeof data  === 'object');
@@ -12,7 +13,50 @@ exports.editor = async (data, name) => {
     ]);
     return {[name]: isJson ? JSON.parse(editorContent) : editorContent};
 };
-exports.prompt = questions => inquirer.prompt(questions);
+// Non-interactive answers, so any command can run in scripts/CI:
+// - a flag with the question's name answers it (--version=1.2.0), except passwords (see authenticator)
+// - --yes answers confirmations with yes and takes each question's default
+// - without a terminal, a question still needing input fails with the flag to pass instead of hanging
+const RESERVED_FLAGS = ['_', 'env', 'yes', 'json'];
+const coerce = (question, value) => {
+    if (question.type === 'confirm') return !['false', '0', 'no', 'n', false, 0].includes(typeof value === 'string' ? value.toLowerCase() : value);
+    if (question.type === 'number') return Number(value);
+    if (question.type === 'list' && Array.isArray(question.choices)) {
+        const values = question.choices.map(c => (c && typeof c === 'object') ? c.value : c);
+        const match = values.find(v => String(v) === String(value));
+        if (match === undefined) throw new Error(`--${question.name} must be one of: ${values.join(', ')}`);
+        return match;
+    }
+    return typeof value === 'string' ? value : String(value);
+};
+
+exports.prompt = async questions => {
+    const { args } = require('./env');
+    const list = Array.isArray(questions) ? questions : [questions];
+    const answers = {};
+    const ask = [];
+    for (const question of list) {
+        if (question.when === false) continue;
+        const name = question.name;
+        if (name && question.type !== 'password' && !RESERVED_FLAGS.includes(name) && args[name] !== undefined) {
+            answers[name] = coerce(question, args[name]);
+        } else if (args.yes && question.type === 'confirm') {
+            answers[name] = true;
+        } else if (args.yes && question.default !== undefined && typeof question.default !== 'function') {
+            answers[name] = question.default;
+        } else {
+            ask.push(question);
+        }
+    }
+    if (!ask.length) return answers;
+    if (!process.stdin.isTTY) {
+        const needed = ask.map(q => q.type === 'password' ? `${q.message} (password)` : `--${q.name}`).join(', ');
+        const err = new Error(`Input needed and no terminal to ask: ${needed}`);
+        err.code = 'ERR_FOCTL_INPUT';
+        throw err;
+    }
+    return inquirer.prompt(ask, answers);
+};
 /**
  * 
  * @param {*} foJson 
@@ -20,86 +64,71 @@ exports.prompt = questions => inquirer.prompt(questions);
  * @param {*} fromCmd 
  * @returns 
  */
-exports.orgAndAppQuest = (skipApp, cmdData) => {
-    return new Promise(async(resolve, reject) => {
-        const utils = require('./utils');
-        const foJson = utils.foJson.get();
+exports.orgAndAppQuest = async (skipApp, cmdData) => {
+    const utils = require('./utils');
+    const foJson = utils.foJson.get();
 
-        const organisations = Object.keys(foJson);
-        if (!organisations.length) {
-            console.log(`No Organisation created please load existing  or create a new one`);
-            process.exit(0);
+    const organisations = Object.keys(foJson);
+    if (!organisations.length) {
+        throw new Error('No organisation loaded - run "foctl org load" (or create one with "foctl org new")');
+    }
+    cmdData = cmdData || {};
+    // a name passed on the command line that isn't in the local data would otherwise fall through to a picker
+    // that can't offer it
+    if (cmdData.organisation && !organisations.includes(cmdData.organisation)) {
+        throw new Error(`Organisation ${cmdData.organisation} isn't in your local data - run "foctl org load" (it must be one you own or are a member of)`);
+    }
+    if (!organisations.includes(cmdData.organisation)) {
+        Object.assign(cmdData, await this.prompt({
+            type: "list",
+            name: "organisation",
+            default: "ONE-FE",
+            message: "Select organisation",
+            choices: organisations
+        }));
+    }
+
+    if (!skipApp) {
+        const apps = Object.keys(foJson[cmdData.organisation].apps || {});
+        if (!apps.length) {
+            throw new Error(`No apps loaded for ${cmdData.organisation} - run "foctl app load ${cmdData.organisation}"`);
         }
-        // create a new entry of cmdData
-        cmdData = cmdData || {};
-        if(!organisations.includes(cmdData.organisation))  {
-            const orgResponse = await this.prompt({
+        if (cmdData.appName && !apps.includes(cmdData.appName)) {
+            throw new Error(`Application ${cmdData.appName} isn't loaded for ${cmdData.organisation} - run "foctl app load ${cmdData.organisation}"`);
+        }
+        if (!apps.includes(cmdData.appName)) {
+            Object.assign(cmdData, await this.prompt({
                 type: "list",
-                name: "organisation",
-                default: "ONE-FE",
-                "message": "Select organisation",
-                choices: Object.keys(foJson)
-            });
-
-            Object.assign(cmdData, orgResponse);
+                name: "appName",
+                message: "Select application",
+                default: "FO-SITE-BUILDER",
+                choices: apps
+            }));
         }
-        
-        if (!skipApp) {
-            const apps = Object.keys(foJson[cmdData.organisation].apps);
-            if (!apps.length) {
-                console.log(`No apps created for the selected ${cmdData.organisation}, run focli app load ${cmdData.organisation}`);
-                process.exit(0);
-            }
+    }
 
-            if (!apps.includes(cmdData.appName)){
-                const appResponse = await this.prompt({
-                    type: "list",
-                    name: "appName",
-                    "message": "Select application",
-                    default: "FO-SITE-BUILDER",
-                    validate: function(input) {
-                        const done = this.async();
-                        if (!input) {
-                            done('Please select one');
-                            return;
-                        }
-    
-                        done(null, true);
-                    },
-                    choices: apps
-                });
-                
-                Object.assign(cmdData, appResponse);
+    const app = (foJson[cmdData.organisation].apps || {})[cmdData.appName];
+    const deployments = app?.metadata?.deployments || [];
+    if (deployments.length) {
+        const envs = { default: null };
+        for (const deployment of deployments) {
+            if (deployment.standalone && deployment.instance && deployment.instance.id) {
+                envs[deployment.envName] = deployment.instance.domains[0].name;
             }
         }
 
-        const app = foJson[cmdData.organisation].apps[cmdData.appName];
-        const deployments = app?.metadata?.deployments || [];
-        if (deployments.length){
-            const envs = {
-                default: null
-            };
+        const { env } = await this.prompt([{
+            type: "list",
+            choices: Object.keys(envs),
+            default: 'default',
+            message: "Select Environment",
+            name: "env"
+        }]);
+        cmdData.env = envs[env];
+    }
 
-            for (const deployment of deployments) {
-                if (deployment.standalone && deployment.instance.id) {
-                    envs[deployment.envName] = deployment.instance.domains[0].name;
-                }
-            }
-
-            const { env } = await this.prompt([{
-                type: "list",
-                choices: Object.keys(envs),
-                message: "Select Environment",
-                name: "env"
-            }]);
-
-            // set environment
-            cmdData.env = envs[env];
-        }
-
-        resolve(cmdData);
-    });
-}
+    return cmdData;
+};
 
 exports.validate = {
     numbers: function(input) {

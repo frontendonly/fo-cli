@@ -5,6 +5,7 @@ const foJson = utils.foJson.get();
 const { editor, promptName  } = require('../prompt');
 const { v4: uuidv4 } = require('uuid');
 const envVar = require('../env');
+const { log } = require('../ui');
 
 const getDbObj = (orgAndApp, type) => {
     let app = foJson[orgAndApp.organisation].apps[orgAndApp.appName];
@@ -26,20 +27,20 @@ const queryEditor = async (orgAndApp, isNew) => {
     const queries = getDbObj(orgAndApp, 'queries');
     const name = await promptName(!isNew ? Object.keys(queries) : null);
     if (!name || (isNew && queries[name])) {
-        return console.log(`${name} already exists or invalid name!`);
+        return log.error(`${name} already exists or invalid name!`);
     }
     const mock = { tablemName: '', fields: '*', limit: 'JDB_SINGLE', where: [] };
     const editorValue = await editor(isNew ? mock : queries[name], name);
     Object.assign(queries, editorValue);
     utils.foJson.set(foJson);
-    console.log(`${name} query ${isNew ? 'added' : 'editted'}, run query push to save queries to server`);
+    log.success(`${name} query ${isNew ? 'added' : 'editted'}, run query push to save queries to server`);
 }
 
 const tableEditor = async (orgAndApp, isNew) => {
     const tables = getDbObj(orgAndApp, 'tables');
     const name = await promptName(isNew ? null : Object.keys(tables));
     if (isNew && tables[name]) {
-        return console.log(`table ${name} already exist please try again`);
+        return log.error(`table ${name} already exist please try again`);
     }
 
     const curTime = +new Date;
@@ -75,20 +76,21 @@ const tableEditor = async (orgAndApp, isNew) => {
 
     Object.assign(tables, editorValue);
     utils.foJson.set(foJson);
-    console.log(`table ${name} ${isNew ? 'created' : 'editted'}, please run schema sync command to sync table to server`);
+    log.success(`table ${name} ${isNew ? 'created' : 'editted'}, please run schema sync command to sync table to server`);
 }
 
 /**
- * 
- * @param {*} tableSchema 
- * @param {*} orgAndApp 
- * @returns 
+ *
+ * @param {*} tableSchema
+ * @param {*} orgAndApp
+ * @returns
  */
 async function syncTable(tableSchema, orgAndApp) {
     const response = await httpClient('PUT', '/database/sync', tableSchema, orgAndApp)
-        .catch(console.log);
+        .catch(log.fail);
     if (response) {
-        console.log(`Table ${tableSchema.TBL_NAME} ${response.ok ? 'done' : 'failed'}.`);
+        const line = `Table ${tableSchema.TBL_NAME} ${response.ok ? 'done' : 'failed'}.`;
+        response.ok ? log.success(line) : log.error(line);
         return response.ok;
     }
 
@@ -101,18 +103,18 @@ const listHooks = orgAndApp => {
 };
 
 const pushHook = async (orgAndApp, hookName) => {
-    const filePath = `functions/hooks/${hookName}.hook.php`;
-    const hookFilePath = `${orgAndApp.organisation}/${orgAndApp.appName}/${filePath}`;
-    const template = utils.readFile(hookFilePath);
-    if (template != null) {
-        const response = await httpClient('PUT', '/cms/file/update', { template, filePath }, orgAndApp);
+    // loaded hooks live in the fo-cli folder (utils.writeFile), so read them from there
+    const code = utils.readFile(utils.getPath(utils.appFilePath(orgAndApp, 'functions/hooks', hookName, '.hook.php')));
+    if (code != null) {
+        const response = await httpClient('PUT', '/database/hooks/implementation', { name: utils.safeSegment(hookName), code }, orgAndApp)
+            .catch(log.fail);
         if (response) {
-            console.log(`Hook ${hookName} saved`);
+            log.success(`Hook ${hookName} saved`);
         } else {
-            console.log(`Unable to save hook ${hookName}`);
+            log.error(`Unable to save hook ${hookName}`);
         }
     } else {
-        console.log('Nothing to push');
+        log.warn('Nothing to push');
     }
 }
 
@@ -122,15 +124,15 @@ class Hook {
 
         for (const hook of hooks) {
             try {
-                const filePath = `functions/hooks/${hook}.hook.php`;
+                const localPath = utils.appFilePath(orgAndApp, 'functions/hooks', hook, '.hook.php');
                 const { content } = await httpClient('GET', '/database/hooks/implementation', { name: hook }, orgAndApp);
                 if (content) {
-                    console.log(`contents loaded for ${hook} hook`);
-                    const hookFilePath = `${orgAndApp.organisation}/${orgAndApp.appName}/${filePath}`;
-                    utils.writeFile(hookFilePath, content);
+                    log.success(`contents loaded for ${hook} hook`);
+                    utils.writeFile(localPath, content);
                 }
             } catch (e) {
-                console.log(`Failed to load ${hook} content`)
+                log.error(`Failed to load ${hook} content: ${e.message || e}`);
+                process.exitCode = 1;
             }
         }
     }
@@ -152,7 +154,7 @@ class Hook {
 class Query {
     static async list(orgAndApp){
         const queries = getDbObj(orgAndApp, 'queries');
-        console.log(Object.keys(queries).map(q => `> ${q} | Type<${(queries[q].type || 'Read').toUpperCase()}> | Table#${queries[q].tableName || ''}`).join('\n'));
+        log.list(Object.keys(queries).map(q => `${q} | Type<${(queries[q].type || 'Read').toUpperCase()}> | Table#${queries[q].tableName || ''}`));
     }
 
     static async add(orgAndApp){
@@ -168,7 +170,7 @@ class Query {
         const name = await promptName(Object.keys(queries));
         delete queries[name];
         utils.foJson.set(foJson);
-        console.log(`${name} query removed, run query push to save changes to server`)
+        log.success(`${name} query removed, run query push to save changes to server`)
     }
 
     static async rename(orgAndApp){
@@ -178,23 +180,23 @@ class Query {
         queries[newName] = queries[oldName];
         delete queries[oldName];
         utils.foJson.set(foJson);
-        console.log(`${oldName} query rename -> ${newName}, run query push to save changes to server`);
+        log.success(`${oldName} query rename -> ${newName}, run query push to save changes to server`);
     }
 
     static async push(orgAndApp){
         const queries = getDbObj(orgAndApp, 'queries');
         const response = await httpClient('PUT', '/database/queries', queries, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
 
         if (response) {
-            console.log(`Queries saved!`);
+            log.success(`Queries saved!`);
         }
     }
 
     static async load(orgAndApp){
         const queries = getDbObj(orgAndApp, 'queries');
         const response = await httpClient('GET', '/database/queries', null, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
 
         if (response) {
             const added = [];
@@ -207,15 +209,15 @@ class Query {
                 }
             }
             utils.foJson.set(foJson);
-            console.log(`Local queries updated, added: \n${added.join('\n')} queries`);
+            log.success(`Local queries updated, added: \n${added.join('\n')} queries`);
         }
     }
 
     /**
-     * 
-     * @param {*} organisation 
-     * @param {*} appName 
-     * @param {*} id 
+     *
+     * @param {*} organisation
+     * @param {*} appName
+     * @param {*} id
      * @param {*} values
      */
     static async tryitout(orgAndApp, id){
@@ -225,9 +227,9 @@ class Query {
         values = envVar.args.values || {};
 
         const response = await httpClient('POST', '/database/query', { id, values }, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
 
-        if (response) console.log(response);
+        if (response) log.plain(response);
     }
 }
 
@@ -235,45 +237,45 @@ class Schema {
     static async load(orgAndApp){
         const resource = getDbObj(orgAndApp, 'refs');
         if (!resource.lastSyncedDate) {
-            console.log(`Nothing to load, please first sync resource from server `);
+            log.warn(`Nothing to load, please first sync resource from server `);
             return;
         }
         const tables = Object.keys(resource.resourceManager);
         orgAndApp.tableName = JSON.stringify(tables);
         const response = await httpClient('GET', '/database/schema', null, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
 
         if (response && !Array.isArray(response.schemas)) {
             const tables = getDbObj(orgAndApp, 'tables');
             Object.assign(tables, response.schemas);
             utils.foJson.set(foJson);
-            console.log(`Schema loaded and saved!`);
+            log.success(`Schema loaded and saved!`);
         }
     }
 
     static async load_refs(orgAndApp){
         const resource = getDbObj(orgAndApp, 'refs');
         const response = await httpClient('GET', '/database/resource', null, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
 
         if (response) {
             Object.assign(resource, response.resource);
             utils.foJson.set(foJson);
-            console.log('Resources loaded!');
+            log.success('Resources loaded!');
         }
     }
 
     static async sync(orgAndApp, table){
         const resource = getDbObj(orgAndApp, 'refs');
         const tables = getDbObj(orgAndApp, 'tables');
-        console.log('Sync state inProgress..');
+        log.step('Sync state inProgress..');
         if (resource.resourceManager) {
             if (!resource.lastSyncedDate) {
-                console.log(`Creating DB..`);
-                const response = await httpClient('PUT', '/database/resource', resource, orgAndApp)
-                    .catch(console.log);
-                if (!response.state) {
-                    return console.log(`Failed to create DB, please try again later..`);
+                log.step(`Creating DB..`);
+                const response = await httpClient('PUT', '/database/resource/add', resource, orgAndApp)
+                    .catch(log.fail);
+                if (!response || !response.state) {
+                    return log.error(`Failed to create DB, please try again later..`);
                 }
             }
 
@@ -287,9 +289,9 @@ class Schema {
 
             resource.lastSyncedDate = +new Date;
             utils.foJson.set(foJson);
-            console.log('All done please check logs');
+            log.success('All done please check logs');
         } else {
-            console.log('Nothing to Sync!');
+            log.warn('Nothing to Sync!');
         }
     }
 }
@@ -297,21 +299,19 @@ class Schema {
 class Table {
     static async list(orgAndApp){
         const resource = getDbObj(orgAndApp, 'refs');
-        if (!resource.resourceManager) return console.log(`No tables created!`)
-        const data = Object.keys(resource.resourceManager).map(k => {
-            return `+ ${k}`
-        });
-        console.log(data.join('\n'));
+        if (!resource.resourceManager) return log.warn(`No tables created!`)
+        log.list(Object.keys(resource.resourceManager));
     }
 
     static async drop(orgAndApp){
         const resource = getDbObj(orgAndApp, 'refs');
-        if (!resource.resourceManager) return console.log(`No tables created!`)
+        if (!resource.resourceManager) return log.warn(`No tables created!`)
         const tableName = await promptName(Object.keys(resource.resourceManager));
+        // the server reads the names from the keys of `remove`
         const response = await httpClient('DELETE', '/database/table/drop', {
-            remove: [tableName]
+            remove: { [tableName]: true }
         }, orgAndApp)
-            .catch(console.log);
+            .catch(log.fail);
 
         if (response) {
             if (response.removed[tableName]) {
@@ -320,29 +320,29 @@ class Table {
                 delete resource.resourceManager[tableName];
                 delete tables[tableName];
                 utils.foJson.set(foJson);
-                console.log(`table ${tableName} removed from server`);
+                log.success(`table ${tableName} removed from server`);
             } else {
-                console.log(`unable to drop table ${tableName} from server`);
+                log.error(`unable to drop table ${tableName} from server`);
             }
         }
     }
 
     static async rename(orgAndApp){
         const resource = getDbObj(orgAndApp, 'refs');
-        if (!resource.resourceManager) return console.log(`No tables created!`)
+        if (!resource.resourceManager) return log.warn(`No tables created!`)
         const oldName = await promptName(Object.keys(resource.resourceManager));
         const newName = await promptName(null);
         if (resource.resourceManager[newName]) {
-            return console.log(`table ${newName} already exists, please try again`);
+            return log.error(`table ${newName} already exists, please try again`);
         }
 
         const postData = { renamed: { [oldName]: newName } };
-        const response = await httpClient('DELETE', '/database/table/rename', postData, orgAndApp)
-            .catch(console.log);
+        const response = await httpClient('POST', '/database/table/rename', postData, orgAndApp)
+            .catch(log.fail);
 
         if (response) {
             if (Array.isArray(response.renamed[oldName])) {
-                console.log(`rename failed with reasons: ${response.renamed[oldName].reasons}`)
+                log.error(`rename failed with reasons: ${response.renamed[oldName].reasons}`)
             } else {
                 resource.resourceManager[newName] = resource.resourceManager[oldName];
                 delete resource.resourceManager[oldName];
@@ -350,7 +350,7 @@ class Table {
                 tables[newName] = tables[oldName];
                 delete tables[oldName];
                 utils.foJson.set(foJson);
-                console.log(`table renamed from ${oldName} -> ${newName}`);
+                log.success(`table renamed from ${oldName} -> ${newName}`);
             }
         }
     }
@@ -376,7 +376,6 @@ class DB {
             rm: false,
             list: false,
             drop: false,
-            rename: false,
             load_refs: false,
             load: false,
             tryitout: false,
@@ -386,15 +385,15 @@ class DB {
 
     static async load(orgAndApp) {
         const orders = ['schema.load_refs', 'schema.load', 'query.load', 'hook.load'];
-        orders.forEach(async (order) => {
+        for (const order of orders) {
             const splt = order.split('.');
             const action = this[splt.shift()];
             if (action) {
-                await action[splt.pop()](orgAndApp.organisation, orgAndApp.appName);
+                await action[splt.pop()](orgAndApp);
             }
-        });
+        }
     }
-    
+
     static hook = Hook;
     static query = Query;
     static schema = Schema;

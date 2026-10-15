@@ -6,3 +6,9 @@ dist
 .DS_Store
 Thumbs.db
 *.zip
+# CLI local config (contains secrets)
+.env
+fo.json
+.focli/
+.focli-path
+.focli

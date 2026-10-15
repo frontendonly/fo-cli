@@ -1,49 +1,56 @@
 #!/usr/bin/env node
 const env = require('./core/env');
 const { orgAndAppQuest } = require('./core/prompt');
+const { color, log } = require('./core/ui');
 const commandName = env.args._[2];
 let otherArgs = env.args._.splice(3);
 const scriptPath = `./core/actions/${commandName}`;
+const { KNOWN_COMMANDS: knownCommands, listActions, resolveHandler } = require('./core/dispatcher');
+
+const printCommandList = (title, commands) => {
+    log.plain();
+    log.title(title);
+    log.list(commands);
+};
 
 const main = async () => {
     try {
-        if(!commandName) throw new Error(`Invalid command`);
-        const cmd = require(scriptPath);
-        let fn = otherArgs.length ? cmd : null;
-        const len = otherArgs.length;
-        let methodName = '';
-        for (let i = 0; i < len; i++) {
-            methodName = otherArgs[i];
-            fn = fn && fn[methodName];
-            if (typeof fn == 'function') {
-                otherArgs = otherArgs.slice(i + 1);
-                break;
-            }
+        if (!commandName || !knownCommands.includes(commandName)) {
+            const err = new Error(commandName ? `Unknown command ${color.yellow(`<${commandName}>`)}` : 'Missing command');
+            err.code = 'ERR_FOCTL_USAGE';
+            throw err;
         }
+        const cmd = require(scriptPath);
+        let { fn, methodName, invalid, path, namespace, otherArgs: remainingArgs } = resolveHandler(cmd, otherArgs);
+        otherArgs = remainingArgs;
 
         if (typeof fn != 'function') {
-            const options = Object.keys(cmd?.withInstance.action || {});
-            if (methodName)
-                console.error(`Missing action or action does not exist <${methodName}>.`);
-            console.log(`Please try command with any of the following options:\n${options.map(c => `focli ${commandName} ${c}`).join('\n')}`);
+            const commandPath = [commandName, ...path].join(' ');
+            const options = listActions(namespace || cmd);
+            if (invalid) log.error(`Action ${color.yellow(`<${methodName}>`)} does not exist for ${color.cyan(commandPath)}`);
+            printCommandList('Available options:', options.map(c => `${color.cyan('foctl')} ${commandPath} ${color.bold(c)}`));
             return;
         }
 
         // trigger instance
         let orgAndApp = null;
         if (cmd.withInstance) {
-            console.log(`select env instance`);
             if (!cmd.withInstance.skip.includes(methodName)) {
+                log.info('Select env instance');
                 orgAndApp = await orgAndAppQuest(cmd.withInstance.action[methodName], { organisation: otherArgs.shift(), appName: otherArgs.shift() });
                 otherArgs.unshift(orgAndApp);
             }
         }
 
-        fn.apply(cmd, otherArgs);
+        // every action is awaited here, so a failure anywhere becomes one error line and a non-zero exit code
+        await fn.apply(cmd, otherArgs);
     } catch (e) {
-        console.log(e.message)
-        const actionList = ['app', 'config', 'editor', 'fn', 'login', 'logs', 'org', 'serve', 'sites', 'db'];
-        console.log(`failed to run command (${commandName})  \n list of available commands \n > ${actionList.map(t => `focli ${t}`).join('\n> ')}`);
+        if (typeof log.progressEnd === 'function') log.progressEnd();
+        log.error((e && (e.message || (typeof e === 'string' ? e : JSON.stringify(e)))) || 'Unknown error');
+        if (e && e.code === 'ERR_FOCTL_USAGE') {
+            printCommandList('Available commands:', knownCommands.map(t => `${color.cyan('foctl')} ${color.bold(t)}`));
+        }
+        process.exitCode = 1;
     }
 };
 

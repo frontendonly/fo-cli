@@ -1,25 +1,24 @@
 const authenticate = require('./apis/authenticator');
 const httpRequestClient = require('./http.request');
-let pendingRequest = false;
+const { log } = require('./ui');
 
+// Every app-scoped request needs its own assumeRole token (POST /oauth/assume/role),
+// not just the first one in the process. connect()/assumeRole() already cache
+// internally (session lookups, expiry checks), so running them on every call is
+// cheap once cached — no extra network round-trip.
 module.exports = (httpRequest, appInfo) => {
-    if (pendingRequest) {
-        return httpRequestClient.httpClient(httpRequest);
-    } else {
-        pendingRequest = true;
+    return new Promise((resolve, reject) => {
         const handleError = err => {
-            console.log(err)
-            console.log(`Unable to complete request due to authentication error, please try again`);
+            log.error(err);
+            log.error(`Unable to complete request due to authentication error, please try again`);
+            reject(err);
         };
 
-        return new Promise((resolve, reject) => {
-            console.log(`authenticating user before making request..`);
-            authenticate.connect(false, appInfo).then(force => {
-                authenticate.assumeRole(appInfo, force).then(token => {
-                    httpRequestClient.setAuthorization(httpRequest, token);
-                    httpRequestClient.httpClient(httpRequest).then(resolve, reject);
-                }, handleError);
-            }).catch(handleError);
-        });
-    }
+        authenticate.connect(false, appInfo).then(force => {
+            authenticate.assumeRole(appInfo, force).then(token => {
+                httpRequestClient.setAuthorization(httpRequest, token);
+                httpRequestClient.httpClient(httpRequest).then(resolve, reject);
+            }, handleError);
+        }).catch(handleError);
+    });
 }

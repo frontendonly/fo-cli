@@ -5,12 +5,13 @@ const session = require('../session');
 const push = require('../apis/push');
 const { prompt } = require('../prompt');
 const fetch = require('../apis/fetch');
+const { log } = require('../ui');
 
-function getOrgByEnv(){
+function getOrgByEnv() {
     const orgs = Object.keys(foJson);
     const sessionData = session.get(true);
     const userId = sessionData.userId;
-    return orgs.filter(org  => foJson[org].UID == userId);
+    return orgs.filter(org => foJson[org].UID == userId);
 }
 
 function addToStorage(orgName, data) {
@@ -36,18 +37,18 @@ function rmFromStorage(orgName) {
 }
 
 class Org {
-    static async new(){
+    static async new() {
         const numRows = require('../apis/num_rows');
         const answers = await prompt([{
             type: "input",
             name: "organisation",
             "message": "Enter organisation"
         }]);
-    
+
         if (answers.organisation) {
             const msg = `Organisation ${answers.organisation} already exists please enter a new name`;
             if (foJson && foJson.hasOwnProperty(answers.organisation)) {
-                console.error(msg);
+                log.error(msg);
             } else {
                 const isExists = await numRows({
                     name: answers.organisation
@@ -59,26 +60,32 @@ class Org {
                         created: +new Date,
                         UID: sessionData.userId,
                         pending: false,
-                        members: []
+                        members: [{
+                            email: sessionData.userInfo.email,
+                            role: 'ROLE_SUPER_ADMIN',
+                            created: +new Date,
+                            name: sessionData.userInfo.name || sessionData.userInfo.email.split('@')[0],
+                            userId: sessionData.userId
+                        }]
                     }];
-    
+
                     const response = await push(postData, 'insert', {
                         tableName: 'organisation'
                     });
-    
+
                     if (response.result) {
                         postData.id = response.uuids[0];
                         addToStorage(answers.organisation, postData);
-                        console.log(`created ${answers.organisation}`)
+                        log.success(`Created ${answers.organisation}`)
                     }
                 } else {
-                    console.error(msg);
+                    log.error(msg);
                 }
             }
         }
     }
-    
-    static async rm(){
+
+    static async rm() {
         const orgByEnv = getOrgByEnv();
         const answers = await prompt([{
             type: "list",
@@ -86,42 +93,43 @@ class Org {
             choices: orgByEnv,
             "message": "Select organisation to delete"
         }]);
-    
+
         if (answers.organisation) {
             var data = foJson[answers.organisation];
             const sessionData = session.get();
-            if (sessionData.userId !== data.uid) {
-                console.log(`Unable to remove organisation ${answers.organisation}`);
+            if (sessionData.userId !== data.UID) {
+                log.error(`Unable to remove organisation ${answers.organisation}`);
                 return;
             }
-    
+
             const response = await push(data.id, 'delete', {
                 tableName: 'organisation'
             });
-    
+
             if (response.result) {
-                const appIds = Object.reduce(data.apps).map(app => data.apps[app].appId);
+                const appIds = Object.keys(data.apps || {}).map(app => data.apps[app].id);
                 rmFromStorage(answers.organisation);
                 if (appIds.length) {
-                    console.log('remove all apps...');
+                    log.step('Removing all apps...');
                     await push(appIds, 'delete', {
                         tableName: 'user_db'
                     });
                 }
+                log.success(`Organisation ${answers.organisation} removed`);
             } else {
-                console.log(`Unable to remove organisation ${answers.organisation}`);
+                log.error(`Unable to remove organisation ${answers.organisation}`);
             }
         }
     }
-    
-    static async load(){
+
+    static async load() {
         const sessionData = session.get(true);
-        if (!sessionData) return console.log(`Session does not exists, please login to continue "focli login"`);
+        if (!sessionData) return log.error(`Session does not exists, please login to continue "foctl login"`);
         const UID = sessionData.userId;
         const email = sessionData.userInfo.email;
-    
+
         const orgs = await fetch([
-            { UID  },
+            { UID },
             { email },
             {
                 members: {
@@ -129,19 +137,30 @@ class Org {
                     expressions: [{ UID }, { email }]
                 }
             }], { tableName: "organisation" })
-            .catch(console.log);
+            .catch(log.fail);
         if (orgs) {
             orgs.forEach(org => addToStorage(org.name, org));
-            console.log('Organisation updated');
+            log.success('Organisation updated');
         }
     }
-    
-    static async list(){
+
+    static async list() {
         const orgByEnv = getOrgByEnv();
-        console.log(`List of Organisations:\n${orgByEnv.map(i => `> ${i}`).join('\n')}`)
+        const rows = orgByEnv.map(name => {
+            const org = foJson[name];
+            return [
+                org.name,
+                org.role || '',
+                Object.keys(org.apps || {}).length,
+                (org.members || []).length,
+                org.created ? new Date(org.created).toISOString().slice(0, 10) : ''
+            ];
+        });
+        log.title('Organisations:');
+        log.table(['NAME', 'ROLE', 'APPS', 'MEMBERS', 'CREATED'], rows);
     }
-    
-    static async sync(){
+
+    static async sync() {
         const orgByEnv = getOrgByEnv();
         const answers = await prompt([{
             type: "list",
@@ -149,6 +168,17 @@ class Org {
             choices: orgByEnv,
             "message": "Select organisation to sync up"
         }]);
+
+        if (answers.organisation) {
+            const orgs = await fetch([{ name: answers.organisation }], { tableName: "organisation" })
+                .catch(log.fail);
+            if (orgs && orgs.length) {
+                addToStorage(orgs[0].name, orgs[0]);
+                log.success(`Organisation ${answers.organisation} synced`);
+            } else {
+                log.error(`Unable to sync organisation ${answers.organisation}`);
+            }
+        }
     }
 }
 

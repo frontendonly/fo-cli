@@ -1,6 +1,7 @@
 const httpClient = require('../http');
 const pushApi = '/database/push';
 const { v4: uuidv4 } = require('uuid');
+const { log } = require('../ui');
 /**
  * 
  * @param {*} data 
@@ -37,13 +38,13 @@ module.exports = async(data, state, config) => {
     if (dataConstructor) {
         postData.data[state] = dataConstructor();
         const result = await httpClient('PUT', pushApi, postData, config, false)
-            .catch(err => console.log(`[Push] ${err || 'unable to push data to server'}`));
+            .catch(err => log.error(`[Push] ${err || 'unable to push data to server'}`));
         return {
             uuids,
             result
         };
     } else {
-        console.log(`[Push] Invalid state received, please use (insert|update|delete)`);
+        log.error(`[Push] Invalid state received, please use (insert|update|delete)`);
         return null;
     }
 }

@@ -14,8 +14,6 @@ module.exports = async(param, appInfo) => {
         where: param
     };
 
-    const response = await httpClient('POST', fetchApi, { query }, appInfo)
-        .catch(console);
-
-    return response;
+    // errors propagate to the caller (which reports them and sets the exit code)
+    return httpClient('POST', fetchApi, { query }, appInfo);
 }

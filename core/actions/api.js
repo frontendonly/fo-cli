@@ -4,6 +4,7 @@ const foJson = utils.foJson.get();
 const { prompt } = require('../prompt');
 const authTypes = ['Basic', 'Bearer', 'Any'];
 const { args } = require('../env');
+const { log } = require('../ui');
 
 const getAppApis = orgAndApp => foJson[orgAndApp.organisation].apps[orgAndApp.appName].apis;
 const getDiffs = (a, b) => {
@@ -56,30 +57,31 @@ class Apis {
             create: false,
             rm: false,
             list: false,
-            load: false
+            load: false,
+            publish: false
         }
     };
 
     static async load(orgAndApp){
         const response = await httpClient('GET', '/application/api', null, orgAndApp)
-            .catch(console.log);
-    
+            .catch(log.fail);
+
         if (response) {
-            console.log(`> Loaded ${response.length} api(s)`);
+            log.success(`Loaded ${response.length} api(s)`);
             if (args.checkDiff) {
                 const localApis =  getAppApis(orgAndApp);
                 const localDiffs = getDiffs(localApis, response);
-                if (localDiffs) {
-                    console.log(`Found ${localDiffs.length} api(s) in local that are not in server`);
+                if (localDiffs.length) {
+                    log.info(`Found ${localDiffs.length} api(s) in local that are not in server - run "foctl api publish" to make them live`);
                     for(const api of localDiffs) {
-                        await httpClient('POST', '/application/api/create', api, orgAndApp)
-                            .catch(console.log);
+                        await httpClient('POST', '/functions', api, orgAndApp)
+                            .catch(log.fail);
                     }
                 }
             }
             
             writeApi(orgAndApp, response);
-            this.list(organisation, appName);
+            this.list(orgAndApp);
         }
     }
     
@@ -148,15 +150,15 @@ class Apis {
         const postData = await prompt(questions);
         postData.METHOD = postData.METHOD.toLowerCase();
         postData.AUTH_TYPE  = authTypes.indexOf(postData.AUTH_TYPE);
-        const response = await httpClient('POST', '/application/api/create', postData, orgAndApp)
-            .catch(console.log);
-    
+        const response = await httpClient('POST', '/functions', postData, orgAndApp)
+            .catch(log.fail);
+
         if (response) {
-            console.log(`api created ${postData.METHOD}${postData.URL}`)
+            log.success(`Api created ${postData.METHOD}${postData.URL} as a draft - run "foctl api publish" to make it live`)
             writeApi(orgAndApp, postData);
         }
     }
-    
+
     static async rm(orgAndApp){
         const apis = getAppApis(orgAndApp);
         if (apis && apis.length) {
@@ -167,24 +169,32 @@ class Apis {
                 choices
             });
             const postData  = apis[choices.indexOf(api)];
-            const response = await httpClient('DELETE', '/application/api/remove', postData, orgAndApp)
-                .catch(console.log);
-    
+            const response = await httpClient('DELETE', '/functions', { URL: postData.URL, METHOD: postData.METHOD }, orgAndApp)
+                .catch(log.fail);
+
             if (response) {
-                console.log(`api removed ${api}`)
+                log.success(`Api removed ${api} in the draft - run "foctl api publish" to make it live`)
                 writeApi(orgAndApp, api, true);
             }
         } else {
-            console.log(`No apis created yet, please load from server or create a new one`);
+            log.warn(`No apis created yet, please load from server or create a new one`);
         }
     }
-    
+
+
+    // API route changes are drafts until published
+    static async publish(orgAndApp){
+        const response = await httpClient('POST', '/functions/publish', {}, orgAndApp)
+            .catch(log.fail);
+        if (response) log.success('Api changes published');
+    }
 
     static async list (orgAndApp){
         const apis = getAppApis(orgAndApp);
         if (apis){
-            const list = apis.map(item => `+ ${item.METHOD.toUpperCase()}${item.URL} : AuthType<${authTypes[item.AUTH_TYPE] || item.AUTH_TYPE}>`);
-            console.log(list.join('\n'));
+            const list = apis.map(item => `${item.METHOD.toUpperCase()}${item.URL} : AuthType<${authTypes[item.AUTH_TYPE] || item.AUTH_TYPE}>`);
+            log.title('APIs:');
+            log.list(list);
         }
     }
 }

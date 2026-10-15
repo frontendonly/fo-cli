@@ -1,8 +1,8 @@
-const fs = require('fs');
 const minimist = require('minimist');
 const args = minimist(process.argv);
-const { getPath, getFile } = require('./utils');
+const { getPath, getFile, writePrivate, ensurePrivate } = require('./utils');
 const envPath = '.env';
+ensurePrivate(getPath(envPath));
 const envVars = getFile(envPath, true);
 
 class Envs {
@@ -10,13 +10,13 @@ class Envs {
     static env = 'prod';
     static config = {
         apiHost: "https://api.frontendonly.com",
-        apiKey: "2e3e1771df789b9767ae5bc8f9bed48451869f5e",
+        appId: "",
         origin: "frontendonly.com",
-        appName: "jFrontEndOnly",
-        organisation: "JELIJS",
-        authServerKey: "8411a161e5e9dab188ba4b559d1bbc8d38dc6a15"
+        appName: "",
+        organisation: ""
     };
-    static setConfig = value => fs.writeFileSync(getPath(envPath), JSON.stringify(value, null, 3));
+    // holds the app key: owner-only
+    static setConfig = value => writePrivate(getPath(envPath), JSON.stringify(value, null, 3));
     static getConfig = () => (envVars || {});
 }
 

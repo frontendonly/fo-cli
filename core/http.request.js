@@ -3,6 +3,7 @@ const env = require('./env');
 const session = require('./session');
 const request = require('axios');
 const { sizeConversion } = require('./utils');
+const { log } = require('./ui');
 
 /**
  * 
@@ -16,19 +17,27 @@ const { sizeConversion } = require('./utils');
 exports.httpRequestObject = (method, path, body, appInfo, basicMode) => {
     appInfo = appInfo || {};
     const sessionData = session.get();
-    const accessToken = (!sessionData || basicMode) ? env.config.apiKey : sessionData.tokens.bearer;
-    const appName = appInfo.appName || env.config.appName;
+    // the app key is "appId" in the template; older/hand-written configs call it "apiKey" or "appKey"
+    const appKey = env.config.appId || env.config.apiKey || env.config.appKey;
+    const bearer = sessionData && sessionData.tokens && sessionData.tokens.bearer;
+    const useBasic = basicMode || !bearer;
+    if (useBasic && !appKey) {
+        throw new Error(`No app key configured for environment "${env.env}" - set "appId" in ${require('./utils').getPath('.env')} (or run "foctl config set --env.${env.env}.appId=<key>")`);
+    }
+    const accessToken = useBasic ? appKey : bearer;
+    // the API rejects any request whose X-REQ-OPTS has no org/app ("incomplete or malformed")
+    const organisation = (appInfo && appInfo.organisation) || env.config.organisation;
+    const appNameForHeader = (appInfo && appInfo.appName) || env.config.appName;
+    if (!organisation || !appNameForHeader) {
+        throw new Error(`No platform organisation/app configured for environment "${env.env}" - run "foctl config set --env.${env.env}.organisation=<org> --env.${env.env}.appName=<app>"`);
+    }
     const headers = ({
         'User-Agent': 'JELI-CLI Version 1.0.0',
         'Content-Type': 'application/json',
-        'Authorization': `${(!sessionData || basicMode) ? 'Basic' : 'Bearer'} ${accessToken}`,
-        'X-REQ-OPTS': btoa(`${appInfo.organisation || env.config.organisation}:${appName}:${appInfo.tableName || ''}:${Math.floor(+new Date / 1000) * 1000}:`),
+        'Authorization': `${useBasic ? 'Basic' : 'Bearer'} ${accessToken}`,
+        'X-REQ-OPTS': btoa(`${organisation}:${appNameForHeader}:${appInfo.tableName || ''}:${Math.floor(+new Date / 1000) * 1000}:`),
         'origin': env.config.apiHost
     });
-    // push the SERVER-KEY
-    if (!basicMode && (appInfo.appName && accessToken)) {
-        headers['X-AUTH-SERVER-KEY'] = env.config.authServerKey;
-    }
 
     const host = appInfo?.env ? `https://${appInfo?.env}/api` : env.config.apiHost; 
     const httpRequest = ({ method, url: `${host}${path}`, headers });
@@ -47,27 +56,32 @@ exports.setAuthorization = (httpRequest, token) => {
 }
 
 exports.httpClient = httpRequest => new Promise((resolve, reject) => {
+    let isUpload = false;
     if (httpRequest.data && httpRequest.data.formData){
         httpRequest.data = httpRequest.data.formData;
         const maxRate = 1 * 1024 * 1024;
+        isUpload = true;
         Object.assign(httpRequest, {
             maxRate: [maxRate],
             onUploadProgress: ({ progress, rate }) => {
-                console.log(`Upload [${(progress * 100).toFixed(2)}%]: ${sizeConversion(rate | maxRate)}/s`)
+                log.progress(`Upload [${(progress * 100).toFixed(2)}%]: ${sizeConversion(rate || maxRate)}/s`);
             }
         });
        httpRequest.headers['Content-Type'] = 'multipart/form-data';
     }
 
-    console.log(`Processing Request ${httpRequest.url}...`);
-    request(httpRequest).catch(err => {
+    log.info(`Processing request ${httpRequest.url}...`);
+    request(httpRequest).then(res => {
+        if (isUpload) log.progressEnd();
+        resolve(res?.data);
+    }, err => {
+        if (isUpload) log.progressEnd();
         if (err.response) {
-            const data = err.response.data || { 'message': 'Error performing request, please try again' };
-            reject(data);
-        }
-    }).then(res => {
-        if (res?.data) {
-            resolve(res.data);
+            reject(err.response.data || { message: 'Error performing request, please try again' });
+        } else if (err.request) {
+            reject({ message: `No response received from server, please check your connection and try again (${err.code || err.message})` });
+        } else {
+            reject({ message: err.message || 'Error performing request, please try again' });
         }
     });
 });

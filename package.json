@@ -22,19 +22,22 @@
     },
     "homepage": "https://github.com/gojecks/fo-cli.git#readme",
     "scripts": {
-        "focli": "node ./index.js"
+        "foctl": "node ./index.js",
+        "test": "node --test test/*.test.js"
     },
     "bin": {
         "foctl": "index.js"
     },
     "dependencies": {
-        "@frontendonly/api-testing": "file:../api-testing",
         "archiver": "^7.0.1",
         "axios": "^1.7.9",
         "btoa": "^1.2.1",
         "form-data": "^4.0.1",
         "inquirer": "^8.0.0",
         "minimist": "^1.2.0",
-        "request": "^2.88.0"
+        "uuid": "^11.1.1"
+    },
+    "engines": {
+        "node": ">=18"
     }
 }

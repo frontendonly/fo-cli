@@ -1,7 +1,7 @@
 const authenticator = require("../apis/authenticator")
+const { log } = require('../ui');
 
 module.exports = async(force) => {
-    const response = await authenticator.connect(!!force)
-        .catch(console.log);
-    console.log(response);
+    await authenticator.connect(!!force)
+        .catch(log.fail);
 }

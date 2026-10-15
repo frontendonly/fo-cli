@@ -1,49 +1,126 @@
 const { prompt } = require('../prompt');
 const session = require('../session');
 const httpRequestClient = require('../http.request');
+const { log } = require('../ui');
+const fs = require('fs');
+const path = require('path');
+const utils = require('../utils');
+const { parseEnvFile } = require('../envfile');
+const env = require('../env');
+
+// API responses arrive either bare or wrapped as { status, result }
+const unwrap = res => (res && res.result !== undefined && typeof res.result === 'object' ? res.result : res);
+
+let authFileCache = null;
 
 class Authenticator {
-    static connect(force, appInfo){
-        return new Promise(async(resolve, reject) => {
-            const sessionData = session.get();
-            if (sessionData && !force) {
-                if ((+new Date) >= sessionData.tokens.expires_at) {
-                    // get a new token
-                    console.info('reauthorizing...');
-                    const httpRequest = httpRequestClient.httpRequestObject('POST', '/user/reauthorize', {
-                        refresh_token: sessionData.tokens.refresh_token
-                    }, null, true);
-                    httpRequestClient.httpClient(httpRequest).then(tokens => {
-                        Object.assign(sessionData, tokens);
-                        session.store(sessionData);
-                       resolve(true);
-                    }, err => reject(err));
-        
-                    return null;
-                }
-                return resolve(false);
+    static async connect(force, appInfo){
+        const sessionData = session.get();
+        if (sessionData && sessionData.tokens && sessionData.tokens.bearer && !force) {
+            if ((+new Date) < sessionData.tokens.expires_at) return false;
+            log.step('Reauthorizing...');
+            const httpRequest = httpRequestClient.httpRequestObject('POST', '/user/reauthorize', {
+                refresh_token: sessionData.tokens.refresh_token
+            }, null, true);
+            const tokens = unwrap(await httpRequestClient.httpClient(httpRequest));
+            Object.assign(sessionData, tokens);
+            session.store(sessionData);
+            return true;
+        }
+
+        // non-interactive (CI, scripts): --email, FOCTL_EMAIL/FOCTL_PASSWORD, or an --auth file with the same keys
+        // (flags win, then environment variables, then the file); a --password flag still works but lands in shell
+        // history and the process list
+        if (env.args.password) log.warn('--password is visible in shell history and the process list - prefer FOCTL_PASSWORD, --auth or the prompt');
+        const fromFile = Authenticator.authFile();
+        const email = env.args.email || process.env.FOCTL_EMAIL || fromFile.FOCTL_EMAIL;
+        const password = (env.args.password && String(env.args.password)) || process.env.FOCTL_PASSWORD || fromFile.FOCTL_PASSWORD;
+        const questions = [];
+        if (!email) {
+            questions.push({ message: "Email address", type: "input", name: "email" });
+        }
+        if (!password) {
+            questions.push({ message: "Enter your password", type: "password", name: "password", mask: '*' });
+        }
+        const answers = questions.length ? await prompt(questions) : {};
+
+        log.step(`Please wait while we log you in....`);
+        const httpRequest = httpRequestClient.httpRequestObject('POST', '/user/authorize', {
+            email: email || answers.email,
+            password: password || answers.password
+        }, null, true);
+        let result = unwrap(await httpRequestClient.httpClient(httpRequest).catch(err => {
+            throw new Error((err && err.message) || 'Authentication failed, please try again later');
+        }));
+
+        if (result && (result.status === 'mfa_setup_required' || result.message === 'mfa_setup_required')) {
+            throw new Error('This account has to set up two-step sign-in first: sign in on the web, add an authenticator app, then run "foctl login" again');
+        }
+        if (result && result.status === 'mfa_required') {
+            result = await Authenticator.secondFactor(result);
+        }
+        if (!result || !result.tokens || !result.tokens.bearer) {
+            throw new Error('Sign-in did not return a session' + (result && result.message ? `: ${result.message}` : ''));
+        }
+
+        session.store(result);
+        log.success(`User authorized: ${(result.userInfo && result.userInfo.email) || email || answers.email}`);
+        return true;
+    }
+
+    // --auth <file>: KEY=value lines (FOCTL_EMAIL, FOCTL_PASSWORD); must be owner-only and, inside a repository,
+    // git-ignored
+    static authFile() {
+        const value = env.args.auth || env.args['auth-file'];
+        if (!value || value === true) return {};
+        const file = path.resolve(String(value));
+        if (authFileCache && authFileCache.file === file) return authFileCache.values;
+        if (!fs.existsSync(file)) throw new Error(`Auth file not found: ${file}`);
+        utils.assertPrivateFile(file);
+        utils.assertNotCommittable(file);
+        const values = parseEnvFile(fs.readFileSync(file, 'utf8'));
+        const unknown = Object.keys(values).filter(k => !['FOCTL_EMAIL', 'FOCTL_PASSWORD', 'FOCTL_OTP'].includes(k));
+        if (unknown.length) log.warn(`Ignoring unknown keys in ${file}: ${unknown.join(', ')}`);
+        authFileCache = { file, values };
+        return values;
+    }
+
+    // 2FA: a trusted-device token first (silently), then an authenticator or recovery code - from --code / FOCTL_OTP,
+    // else asked (3 tries); --remember-device stores the device token the server returns
+    static async secondFactor(step) {
+        const verify = payload => httpRequestClient.httpClient(
+            httpRequestClient.httpRequestObject('POST', '/user/authorize/mfa', Object.assign({ challenge_id: step.challenge_id }, payload), null, true)
+        ).then(unwrap);
+
+        const deviceToken = session.getDeviceToken();
+        if (deviceToken) {
+            try {
+                const result = await verify({ deviceToken });
+                log.info('Two-step sign-in: trusted device');
+                return result;
+            } catch (e) {
+                session.storeDeviceToken(null);
+                log.info('This device is no longer trusted - a code is needed');
             }
-        
-            const postData = await prompt([{
-                    message: "Email address",
-                    type: "input",
-                    name: "email"
-                },
-                {
-                    message: "Enter your password",
-                    type: "password",
-                    name: "password"
+        }
+
+        const supplied = (env.args.code !== undefined && String(env.args.code)) || process.env.FOCTL_OTP || Authenticator.authFile().FOCTL_OTP;
+        const attempts = supplied ? 1 : 3;
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+            const code = supplied || (await prompt({ type: 'input', name: 'code', message: 'Two-step sign-in: authenticator code (or a recovery code)' })).code;
+            try {
+                const result = await verify({ code: String(code).replace(/\s+/g, ''), rememberDevice: !!env.args['remember-device'] });
+                if (result && result.deviceToken) {
+                    session.storeDeviceToken(result.deviceToken);
+                    log.info('This device is now trusted for two-step sign-in');
                 }
-            ]);
-        
-            console.info(`Please wait while we log you in....`);
-            const httpRequest = httpRequestClient.httpRequestObject('POST', '/user/authorize', postData, null, true);
-            httpRequestClient.httpClient(httpRequest).then(response => {
-                console.log(`User authorized: ${response.userInfo.email}`)
-                session.store(response);
-                resolve(true);
-            }, (err) => (console.error(err), reject(err.message || 'Authentication failed, please try again later..')));
-        })
+                return result;
+            } catch (err) {
+                const message = (err && err.message) || 'Invalid code';
+                if (attempt === attempts) throw new Error(`Two-step sign-in failed: ${message}`);
+                log.warn(`${message} - try again (${attempts - attempt} left)`);
+            }
+        }
     }
 
     static assumeRole(appInfo, force){
@@ -52,11 +129,11 @@ class Authenticator {
                 const assumedToken = session.getAssumedRoleToken(appInfo);
                 if (assumedToken && !force) return resolve(assumedToken);
 
-                console.log(`Assuming role for ${appInfo.organisation}:${appInfo.appName}`);
+                log.step(`Assuming role for ${appInfo.organisation}:${appInfo.appName}`);
                 const httpRequest = httpRequestClient.httpRequestObject('POST', '/oauth/assume/role', appInfo, null, true);
                 httpRequestClient.setAuthorization(httpRequest);
                 httpRequestClient.httpClient(httpRequest).then(response => {
-                    const token = response.accessToken;
+                    const token = response.token;
                     session.storeAssumedRoleToken(appInfo, token);
                     resolve(token);
                 }, reject);
