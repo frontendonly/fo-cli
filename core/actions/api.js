@@ -1,3 +1,4 @@
+const path = require('path');
 const httpClient = require('../http');
 const utils = require('../utils');
 const foJson = utils.foJson.get();
@@ -5,6 +6,8 @@ const { prompt } = require('../prompt');
 const authTypes = ['Basic', 'Bearer', 'Any'];
 const { args } = require('../env');
 const { log } = require('../ui');
+const env = require('../env');
+const apiSpec = require('../api-spec');
 
 const getAppApis = orgAndApp => foJson[orgAndApp.organisation].apps[orgAndApp.appName].apis;
 const getDiffs = (a, b) => {
@@ -52,7 +55,8 @@ function writeApi(orgAndApp, apis, remove) {
 
 class Apis {
     static withInstance = {
-        skip: [],
+        // spec reads the platform's route list, not one app's
+        skip: ['spec'],
         action: {
             create: false,
             rm: false,
@@ -61,6 +65,42 @@ class Apis {
             publish: false
         }
     };
+
+    /**
+     * Writes the platform's route list to a project's .api/api.json from the docs server's live spec.
+     *   foctl api spec [--out=.api/api.json] [--check] [--public] [--docs=https://docs.example.com]
+     * --check writes nothing and exits 1 when the file is out of date; --public keeps unprotected routes only.
+     */
+    static async spec() {
+        const out = path.resolve(args.out || path.join('.api', 'api.json'));
+        const docs = args.docs || env.config.docsHost || apiSpec.docsHostFrom(env.config.apiHost);
+        const next = apiSpec.flattenSpec(await apiSpec.fetchSpec(docs), { publicOnly: !!args.public });
+        const current = apiSpec.readRoutes(out);
+        const diff = apiSpec.diffRoutes(current, next);
+        const changes = diff.added.length + diff.removed.length + diff.changed.length;
+        const summary = { file: out, docs, routes: next.length, ...diff, upToDate: !changes && current.length === next.length };
+
+        if (log.jsonMode) log.json(summary);
+        if (summary.upToDate) {
+            log.success(`${path.relative(process.cwd(), out) || out} is up to date (${next.length} routes)`);
+            return;
+        }
+
+        for (const [label, items] of [['added', diff.added], ['removed', diff.removed], ['changed', diff.changed]]) {
+            if (items.length) {
+                log.info(`${label} (${items.length})`);
+                log.list(items);
+            }
+        }
+
+        if (args.check) {
+            log.fail(`${out} is out of date - run "foctl api spec" to update it`);
+            return;
+        }
+
+        apiSpec.writeRoutes(out, next);
+        log.success(`Wrote ${next.length} routes to ${out}`);
+    }
 
     static async load(orgAndApp){
         const response = await httpClient('GET', '/application/api', null, orgAndApp)

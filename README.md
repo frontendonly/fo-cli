@@ -30,6 +30,7 @@ foctl <command> <method> [...args]
 | | `info` / `conf` / `load` / `check_and_update` / `list` | Usage stats / token-TTL config / pull owned apps / schema-update trigger / local listing |
 | | `export` / `import` / `promote` | Download an export zip / import one / promote the workspace (or another app) to an app - see [Promoting changes](#promoting-changes) |
 | `api` | `create` / `rm` / `list` / `load` / `publish` | Route registration wizard; `load --checkDiff` also pushes local-only routes up. Route changes are drafts until `publish` |
+| | `spec` | Writes the platform's route list to `.api/api.json` (`--out` to change) from the docs server's live spec (`<docs>/apis/spec.json`, the docs page's "Full version" download). `--check` writes nothing and exits 1 when the file is out of date; `--public` keeps unprotected routes only. The docs host is `--docs`, else `docsHost` in `.env`, else `docs.` + the API host's domain. Needs no sign-in |
 | `controllers` | `push` / `push_all` / `load` | Upload/download PHP controller source per API |
 | `db` | `load` | Runs schema refs → schema → queries → hooks, in order |
 | | `schema.load_refs` / `load` / `sync` | Resource manifest / table schemas / create+push schema |
