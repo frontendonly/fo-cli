@@ -1,0 +1,83 @@
+// fo.project.json: which org/app (and staging app) a repo's backend/ belongs to. Committed, so it never holds secrets.
+const fs = require('fs');
+const path = require('path');
+
+const FILE = 'fo.project.json';
+const SECRET_KEYS = /key|secret|token|password/i;
+
+// the nearest fo.project.json from dir upwards, or null
+const findRoot = (dir = process.cwd()) => {
+    let current = path.resolve(dir);
+    for (;;) {
+        if (fs.existsSync(path.join(current, FILE))) return current;
+        const parent = path.dirname(current);
+        if (parent === current) return null;
+        current = parent;
+    }
+};
+
+const read = (dir = process.cwd()) => {
+    const root = findRoot(dir);
+    if (!root) return null;
+    const config = JSON.parse(fs.readFileSync(path.join(root, FILE), 'utf-8'));
+    return Object.assign({ backend: 'backend' }, config, { root });
+};
+
+const validate = config => {
+    const bad = Object.keys(config || {}).concat(...Object.values((config && config.targets) || {}).map(t => Object.keys(t || {}))).filter(key => SECRET_KEYS.test(key));
+    if (bad.length) throw new Error(`${FILE} is committed, so it can't hold ${bad.join(', ')} - use foctl vars or ~/.foctl/.env`);
+    if (!config.organisation || !config.app) throw new Error(`${FILE} needs "organisation" and "app"`);
+    Object.entries(config.targets || {}).forEach(([name, t]) => {
+        ['apiHost', 'origin'].filter(key => t && t[key] && !/^https?:\/\/[^\s/]+/.test(t[key]))
+            .forEach(key => { throw new Error(`${FILE}: targets.${name}.${key} must be an http(s):// address`); });
+    });
+    return config;
+};
+
+const write = (dir, config) => {
+    const { root, ...rest } = validate(config);
+    fs.writeFileSync(path.join(dir, FILE), JSON.stringify(rest, null, 2) + '\n');
+};
+
+const DEFAULT_TARGET = 'live';
+
+// a target by name -> { organisation, appName, env, restart }. "targets" in fo.project.json wins; without it, live is the
+// project's app and staging its "staging" app, both in the project's env
+const target = (config, name = DEFAULT_TARGET) => {
+    const configured = (config.targets || {})[name];
+    if (configured) {
+        return Object.assign({
+            organisation: configured.organisation || config.organisation,
+            appName: configured.app || config.app,
+            env: configured.env || config.env || null,
+            restart: configured.restart || null
+        }, configured.replicaOf ? { replicaOf: configured.replicaOf } : {}, configured.apiHost ? { apiHost: configured.apiHost } : {}, configured.origin ? { origin: configured.origin } : {});
+    }
+    if (name === 'live') return { organisation: config.organisation, appName: config.app, env: config.env || null, restart: null };
+    if (name === 'staging') {
+        if (!config.staging) throw new Error(`No staging app in ${FILE} - add "staging": "<app>" (or targets.staging) or run foctl backend staging create`);
+        return { organisation: config.organisation, appName: config.staging, env: config.env || null, restart: null };
+    }
+    throw new Error(`Unknown target "${name}" - ${FILE} has ${Object.keys(config.targets || {}).concat(['live']).filter((v, i, a) => a.indexOf(v) === i).join(', ')}`);
+};
+
+// the target this run names: --to/--from, or local for "backend dev"; null when none is named
+const selectedTargetName = (argv = {}) => argv.to || argv.from || (argv._ && argv._[2] === 'backend' && argv._[3] === 'dev' ? 'local' : null);
+
+// that target, or null (unknown targets are reported by the command itself)
+const selectedTarget = (config, argv = {}) => {
+    const name = config && selectedTargetName(argv);
+    if (!name) return null;
+    try { return target(config, String(name)); } catch (e) { return null; }
+};
+
+// the environment this run talks to: the named target's env, else the project's env (null = the config default)
+const selectedEnv = (config, argv = {}) => {
+    if (!config) return null;
+    const chosen = selectedTarget(config, argv);
+    return (chosen && chosen.env) || config.env || null;
+};
+
+const backendDir = config => path.join(config.root, config.backend || 'backend');
+
+module.exports = { FILE, DEFAULT_TARGET, findRoot, read, write, validate, target, selectedTarget, selectedEnv, backendDir };

@@ -1,5 +1,6 @@
 const fs = require('fs');
 const httpClient = require('../http');
+const backendApi = require('../backend-api');
 const utils = require('../utils');
 const foJson = utils.foJson.get();
 const { editor, promptName  } = require('../prompt');
@@ -185,11 +186,11 @@ class Query {
 
     static async push(orgAndApp){
         const queries = getDbObj(orgAndApp, 'queries');
-        const response = await httpClient('PUT', '/database/queries', queries, orgAndApp)
+        const response = await backendApi.pushQueries(orgAndApp, queries, { draft: !!envVar.args.draft })
             .catch(log.fail);
 
         if (response) {
-            log.success(`Queries saved!`);
+            log.success(response.published ? 'Queries saved and published' : 'Queries saved as a draft (publish them in the console)');
         }
     }
 

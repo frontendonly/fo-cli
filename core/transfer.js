@@ -11,6 +11,7 @@ const { args } = require('./env');
 const { prompt } = require('./prompt');
 const { log } = require('./ui');
 const promote = require('./promote');
+const backendApi = require('./backend-api');
 
 const unwrap = response => (response && response.result !== undefined ? response.result : response);
 
@@ -30,7 +31,8 @@ const importApp = async (orgAndApp, filePath) => {
     return unwrap(await httpClient('POST', '/application/import', { formData: form }, orgAndApp));
 };
 
-const writeArchive = (filePath, meta, files) => new Promise((resolve, reject) => {
+// files go under directories/ (the app's folders); rootFiles (name -> content) sit beside meta.json, e.g. storedQuery.json
+const writeArchive = (filePath, meta, files, rootFiles = {}) => new Promise((resolve, reject) => {
     const output = fs.createWriteStream(filePath);
     const archive = archiver('zip', { zlib: { level: 9 } });
     output.on('close', () => resolve(filePath));
@@ -40,6 +42,7 @@ const writeArchive = (filePath, meta, files) => new Promise((resolve, reject) =>
         const name = `directories/${rel}`;
         file.filePath ? archive.file(file.filePath, { name }) : archive.append(file.content, { name });
     });
+    Object.entries(rootFiles).forEach(([name, content]) => archive.append(content, { name }));
     archive.append(JSON.stringify(meta), { name: 'meta.json' });
     archive.finalize();
 });
@@ -121,8 +124,8 @@ const runWorkspacePromote = async (orgAndApp, plan) => {
         log.success(`Schema migration ${plan.version} applied`);
     }
     if (Object.keys(plan.queries).length) {
-        await httpClient('PUT', '/database/queries', plan.queries, orgAndApp);
-        log.success('Queries saved');
+        await backendApi.pushQueries(orgAndApp, plan.queries);
+        log.success('Queries saved and published');
     }
     for (const api of plan.apis) {
         await httpClient('POST', '/functions', api, orgAndApp);
@@ -192,4 +195,4 @@ class Transfer {
     }
 }
 
-module.exports = Object.assign(Transfer, { missingApis, writeArchive, planWorkspacePromote });
+module.exports = Object.assign(Transfer, { missingApis, writeArchive, planWorkspacePromote, importApp, tempZip });

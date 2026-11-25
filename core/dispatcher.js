@@ -1,5 +1,5 @@
 // Command resolution, kept separate from index.js so it can be tested without running a command.
-const KNOWN_COMMANDS = ['app', 'api', 'buckets', 'config', 'controllers', 'db', 'deployments', 'details', 'doctor', 'editor', 'init', 'jobs', 'login', 'logs', 'org', 'serve', 'sites', 'vars'];
+const KNOWN_COMMANDS = ['app', 'api', 'backend', 'buckets', 'config', 'controllers', 'db', 'deployments', 'details', 'doctor', 'editor', 'init', 'jobs', 'login', 'logs', 'migrate', 'new', 'org', 'serve', 'sites', 'vars'];
 
 // Action modules are either a bare async function (called directly) or an ES class
 // whose static members form a (possibly nested, e.g. db.schema.load_refs) subcommand

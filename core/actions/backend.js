@@ -1,0 +1,385 @@
+// foctl backend pull|check|diff|pack|push|dev|staging create - the app's backend/ folder in its repo, see core/backend.js
+const fs = require('fs');
+const { execSync } = require('child_process');
+const path = require('path');
+const httpClient = require('../http');
+const utils = require('../utils');
+const { args } = require('../env');
+const { prompt } = require('../prompt');
+const { log } = require('../ui');
+const project = require('../project');
+const backend = require('../backend');
+const backendApi = require('../backend-api');
+const promote = require('../promote');
+const Transfer = require('../transfer');
+
+// what API calls get for a target: org and app only. A target's env is an environment name, but an app object's
+// "env" is read by http.request as a deployment host (https://<env>/api), so it must not be passed along
+const appFor = (config, name) => {
+    const t = project.target(config, name);
+    return { organisation: t.organisation, appName: t.appName, restart: t.restart };
+};
+
+const loadProject = () => {
+    const config = project.read();
+    if (!config) throw new Error(`No ${project.FILE} here or above - run "foctl new <app> --org <org>" or create one`);
+    return config;
+};
+
+const snapshotFile = app => utils.getPath(utils.safeSegment(app.organisation), utils.safeSegment(app.appName), 'snapshot.json');
+const readSnapshot = app => utils.readFile(snapshotFile(app), true);
+const saveSnapshot = (app, state, files = null) => {
+    const file = snapshotFile(app);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const previous = utils.readFile(file, true) || {};
+    fs.writeFileSync(file, JSON.stringify(Object.assign({ pulledAt: new Date().toISOString() }, backend.fingerprint(state),
+        { files: files || previous.files || null }), null, 2));
+};
+
+const confirmOrStop = async message => {
+    if (args.yes) return true;
+    const { ok } = await prompt({ type: 'confirm', name: 'ok', default: false, message });
+    return ok;
+};
+
+const label = app => `${app.organisation}/${app.appName}`;
+
+// what the server holds, with its hooks' class names as backend/ (the live app) writes them
+const fetchAsLive = async (config, app) => {
+    const state = await backendApi.fetchState(app);
+    Object.keys(state.hooks).forEach(name => { state.hooks[name] = backend.renameHookClass(state.hooks[name], config.organisation, app.appName, config.app); });
+    return state;
+};
+
+// settings that differ for this target: shared settings.json with settings.<target>.json over it
+const settingsChanges = (local, name, server) => {
+    const wanted = backend.settingsFor(local, name);
+    const keys = backend.diffSettings(wanted, server.config);
+    return { keys, payload: keys.length ? backend.settingsPayload(keys, wanted, server.config) : null };
+};
+
+const printChanges = (app, changes) => {
+    log.title(`backend/ -> ${label(app)}`);
+    const lines = [];
+    lines.push(changes.pending.length ? `Migrations to apply: ${changes.pending.join(', ')}` : 'Migrations: none pending');
+    const steps = changes.tables.steps;
+    lines.push(steps.length ? `Tables: ${steps.length} difference(s) no migration covers - not pushed; write a migration` : 'Tables: match');
+    lines.push(`Queries: ${changes.queries.added.length} new, ${changes.queries.changed.length} changed${changes.queries.serverOnly.length ? `, ${changes.queries.serverOnly.length} only on the server (kept; --prune removes them)` : ''}`);
+    lines.push(`Hooks: ${changes.hooks.added.length} new, ${changes.hooks.changed.length} changed`);
+    if (changes.settings) lines.push(`Settings: ${changes.settings.keys.length ? changes.settings.keys.join(', ') : 'match'}`);
+    if (changes.files) lines.push(`Files (hooks, controllers, workflows, templates): ${changes.files.length} changed since the last push`);
+    lines.push(`Routes: ${changes.routes.added.length} new, ${changes.routes.changed.length} changed${changes.routes.serverOnly.length ? `, ${changes.routes.serverOnly.length} only on the server (kept; --prune removes them)` : ''}`);
+    log.list(lines);
+    steps.forEach(step => {
+        const detail = step.type === 'alter' ? step.config.columns.map(c => `${c.type} ${c.name}`).join(', ') : Object.keys(step.config.schema).join(', ');
+        log.info(`  ${step.type} ${step.config.name || step.config.schema.TBL_NAME}: ${detail}`);
+    });
+    changes.queries.added.concat(changes.queries.changed).forEach(id => log.info(`  query ${id}`));
+    changes.hooks.added.concat(changes.hooks.changed).forEach(name => log.info(`  hook ${name}`));
+    changes.routes.added.concat(changes.routes.changed).forEach(key => log.info(`  route ${key}`));
+    changes.tables.warnings.forEach(warning => log.warn(warning));
+    if (changes.ref.notListed.length) log.warn(`Registered on ${label(app)} but not in ${backend.LAYOUT.ref}: ${changes.ref.notListed.join(', ')}`);
+    if (changes.ref.notRegistered.length) log.warn(`In ${backend.LAYOUT.ref} but not registered on ${label(app)}: ${changes.ref.notRegistered.join(', ')} (a migration creates them)`);
+    if (changes.tables.destructive.length) log.warn(`Columns on the server but not in ${backend.LAYOUT.tables}/: ${changes.tables.destructive.join(', ')} (kept - write a migration to drop them)`);
+};
+
+// tables/ differences are reported, not pushed: migrations are the only thing that changes the schema
+const hasChanges = (changes, opts = {}) => changes.pending.length || changes.queries.added.length || changes.queries.changed.length
+    || changes.hooks.added.length || changes.hooks.changed.length || changes.routes.added.length || changes.routes.changed.length
+    || (changes.files || []).length || ((changes.settings || {}).keys || []).length || (opts.prune && (changes.queries.serverOnly.length || changes.routes.serverOnly.length));
+
+// the app whose key signs an archive: a replica (staging) is imported under its source app's key
+const keyAppName = (config, name) => project.target(config, name).replicaOf || project.target(config, name).appName;
+
+// writes one archive and imports it; returns the importer's result { done, queries, routes, schema }
+const importArchive = async (app, keyApp, files, rootFiles = {}, extraMeta = {}) => {
+    const meta = Object.assign({ self: promote.selfKey(app.organisation, keyApp), directories: backend.archiveDirectories(files) }, extraMeta);
+    const zipPath = await Transfer.writeArchive(Transfer.tempZip('backend.zip'), meta, files, rootFiles);
+    try {
+        return (await Transfer.importApp(app, zipPath)) || {};
+    } finally {
+        fs.rmSync(path.dirname(zipPath), { recursive: true, force: true });
+    }
+};
+
+// an older platform imports the files but ignores storedQuery.json, routes.json and schemaRequired without saying so
+const assertImported = (app, sent, result = {}) => {
+    const missed = [['queries', sent.queries], ['routes', sent.routes], ['schema', sent.schema]].filter(([key, wasSent]) => wasSent && result[key] === undefined).map(([key]) => key);
+    if (missed.length) {
+        throw new Error(`${label(app)}'s platform imported the files but not the ${missed.join(', ')}: it predates backend imports - update jeli.web.svc there (and restart the API), then push again`);
+    }
+};
+
+const reportImport = (app, result = {}) => {
+    if (result.queries !== undefined) log.success(`Queries saved and published (${result.queries})`);
+    if (result.routes) log.success(`Routes saved and published (${result.routes} changed)`);
+    const schema = result.schema;
+    if (schema) {
+        if (schema.applied && schema.applied.length) log.success(`Migrations applied by the database engine: ${schema.applied.join(', ')} (now ${schema.current})`);
+        if (schema.skipped) log.warn(`Migrations not run yet (${schema.skipped}); the engine applies them up to ${schema.required} on its next fresh connection`);
+    }
+};
+
+// the push steps, shared by push and dev: check, compare, then one import the platform applies (files, queries, routes,
+// schema target); the database engine runs the migrations itself
+const pushTarget = async (config, name, opts = {}) => {
+    const app = appFor(config, name);
+    const dir = project.backendDir(config);
+    const errors = backend.check(dir, { organisation: config.organisation, app: config.app }).errors;
+    if (errors.length) {
+        errors.forEach(e => log.error(e));
+        throw new Error('Fix the errors above (foctl backend check) before pushing');
+    }
+
+    const local = backend.read(dir);
+    const server = await fetchAsLive(config, app);
+    const changes = backend.diff(local, server);
+    changes.settings = settingsChanges(local, name, server);
+    const snapshot = readSnapshot(app);
+    const files = backend.fileFingerprint(dir);
+    changes.files = backend.changedFiles(files, snapshot && snapshot.files);
+    printChanges(app, changes);
+    const conflicts = backend.conflicts(changes, snapshot, server);
+    if (conflicts.length) {
+        log.warn(`Changed on the server since your last pull: ${conflicts.join(', ')}`);
+        if (!opts.force) throw new Error('Pull first (foctl backend pull), or pass --force to overwrite them');
+    }
+    if (opts.json) log.json(changes);
+    if (opts.dryRun || !hasChanges(changes, opts)) {
+        if (!hasChanges(changes, opts)) log.success('Nothing to push');
+        return changes;
+    }
+    if (!opts.yes && !(await confirmOrStop(`Push these changes to ${label(app)}?`))) return changes;
+
+    const queriesChanged = changes.queries.added.length || changes.queries.changed.length || (opts.prune && changes.queries.serverOnly.length);
+    const routesChanged = changes.routes.added.length || changes.routes.changed.length || (opts.prune && changes.routes.serverOnly.length);
+    const built = backend.pack(dir, local, {
+        // the import replaces the app's whole set: the server's others are kept unless --prune
+        queries: queriesChanged ? (opts.prune ? local.queries : Object.assign({}, server.queries, local.queries)) : null,
+        routes: routesChanged ? local.routes : null,
+        pruneRoutes: !!opts.prune,
+        schemaRequired: changes.pending.length ? changes.pending[changes.pending.length - 1] : null
+    });
+    const needsImport = changes.pending.length || queriesChanged || routesChanged || changes.files.length || changes.hooks.added.length || changes.hooks.changed.length;
+    if (needsImport) {
+        log.step(`Importing ${Object.keys(built.files).length} file(s)${built.meta.schemaRequired ? `, schema target ${built.meta.schemaRequired}` : ''}...`);
+        const result = await importArchive(app, keyAppName(config, name), built.files, built.rootFiles, built.meta);
+        assertImported(app, { queries: !!built.rootFiles['storedQuery.json'], routes: !!built.rootFiles['routes.json'], schema: !!built.meta.schemaRequired }, result);
+        reportImport(app, result);
+    }
+    if (changes.settings.payload) {
+        await backendApi.pushSettings(app, changes.settings.payload);
+        log.success(`Settings saved: ${changes.settings.keys.join(', ')}`);
+    }
+
+    const after = await fetchAsLive(config, app);
+    saveSnapshot(app, after, files);
+    const left = promote.schemaSteps(local.tables, after.tables || {});
+    if (left.steps.length) log.warn(`${backend.LAYOUT.tables}/ still differs from ${label(app)} by ${left.steps.length} step(s) - write a migration in ${backend.LAYOUT.migrations}/ for them`);
+    if (changes.hooks.added.length || changes.hooks.changed.length) {
+        if (app.restart) restartTarget(app);
+        else log.warn('Hooks load on the next API server restart');
+    }
+    log.success(`Pushed to ${label(app)}`);
+    return changes;
+};
+
+const restartTarget = app => {
+    log.info(`Restarting: ${app.restart}`);
+    try {
+        execSync(app.restart, { stdio: 'inherit' });
+    } catch (e) {
+        log.warn(`The restart command failed (${e.status}); restart the API server yourself so hooks load`);
+    }
+};
+
+// one batch of saved files -> just those changes on the target
+const devPush = async (config, app, dir, rels) => {
+    const plan = backend.devPlan(rels, dir);
+    if (!plan.files.length && !plan.queries && !plan.routes && !plan.migrations.length && !plan.tables && !plan.settings) return;
+    const started = Date.now();
+    const errors = backend.check(dir, { organisation: config.organisation, app: config.app }, { php: false }).errors;
+    if (backend.phpAvailable()) plan.hooks.forEach(name => {
+        const problem = backend.lintPhp(path.join(dir, backend.LAYOUT.hooks, `${name}.hook.php`));
+        if (problem) errors.push(`${backend.LAYOUT.hooks}/${name}.hook.php: ${problem}`);
+    });
+    if (errors.length) {
+        errors.forEach(e => log.error(e));
+        return log.warn('Not pushed - fix the errors above and save again');
+    }
+    const local = backend.read(dir);
+    const done = [];
+
+    const keyApp = keyAppName(config, args.to || 'local');
+    if (plan.files.length) {
+        await importArchive(app, keyApp, backend.archiveSubset(dir, plan.files));
+        done.push(`${plan.files.length} file(s)`);
+    }
+    if (plan.migrations.length) {
+        const pending = backend.pendingMigrations(Object.fromEntries(plan.migrations.map(v => [v, local.migrations[v]])), await backendApi.fetchVersions(app));
+        if (pending.length) {
+            // the migration files and the new target; the database engine applies them
+            const files = Object.fromEntries(pending.map(v => [`schema/${v}.json`, { filePath: path.join(dir, backend.LAYOUT.migrations, `${v}.json`) }]));
+            const result = await importArchive(app, keyApp, files, {}, { schemaRequired: pending[pending.length - 1] });
+            assertImported(app, { schema: true }, result);
+            reportImport(app, result);
+            done.push(`migration ${pending.join(', ')}`);
+        }
+    }
+    if (plan.tables) {
+        const left = promote.schemaSteps(local.tables, await backendApi.fetchTables(app));
+        if (left.steps.length) log.warn(`${backend.LAYOUT.tables}/ differs from ${label(app)} by ${left.steps.length} step(s) - not applied while you edit; run "foctl backend push --to ${args.to || 'local'}" to turn them into a migration`);
+    }
+    if (plan.queries) {
+        const result = await backendApi.pushQueries(app, local.queries);
+        done.push(`queries (${result.total}, published)`);
+    }
+    if (plan.routes) {
+        const routes = backend.diff({ tables: {}, migrations: {}, queries: {}, hooks: {}, routes: local.routes }, { routes: await backendApi.fetchRoutes(app) }).routes;
+        const count = await backendApi.pushRoutes(app, local.routes, routes);
+        if (count) done.push(`${count} route(s)`);
+    }
+    if (plan.settings) {
+        const wanted = backend.settingsFor(local, args.to || 'local');
+        const serverConfig = await backendApi.fetchConfig(app);
+        const keys = backend.diffSettings(wanted, serverConfig);
+        if (keys.length) {
+            await backendApi.pushSettings(app, backend.settingsPayload(keys, wanted, serverConfig));
+            done.push(`settings (${keys.join(', ')})`);
+        }
+    }
+    if (plan.hooks.length && app.restart) restartTarget(app);
+    if (done.length) log.success(`${new Date().toLocaleTimeString()} pushed ${done.join(', ')} to ${label(app)} (${Date.now() - started} ms)${plan.hooks.length && !app.restart ? ' - restart the API server for hook changes' : ''}`);
+};
+
+class Staging {
+    // foctl backend staging create [--name <app>] - replicates the live app, structure only: no rows, no variables
+    static async create() {
+        const config = loadProject();
+        const name = String(args.name || config.staging || `${config.app}-staging`);
+        if (!(await confirmOrStop(`Create ${config.organisation}/${name} as a structure-only copy of ${config.organisation}/${config.app}?`))) return;
+        await httpClient('POST', '/application/replicate', { name, organisation: config.organisation, fromApp: config.app, fromOrg: config.organisation, includeDB: true, type: 0 },
+            appFor(config, 'live'));
+        // a replica's imports are signed with its source app's key
+        const live = project.target(config, 'live');
+        config.targets = Object.assign({}, config.targets || {}, { staging: { env: live.env || undefined, app: name, replicaOf: live.appName, apiHost: live.apiHost } });
+        delete config.staging;
+        project.write(config.root, config);
+        log.success(`Created ${config.organisation}/${name}; ${project.FILE} now points "staging" at it`);
+    }
+}
+
+class Backend {
+    // foctl backend pull [--from live|staging] - server tables, queries and hooks -> backend/
+    static async pull() {
+        const config = loadProject();
+        const app = appFor(config, args.from || 'live');
+        const state = await fetchAsLive(config, app);
+        backend.write(project.backendDir(config), Object.assign({}, state, { settings: backend.pickSettings(state.config), settingsTarget: args.from || 'live' }));
+        saveSnapshot(app, state);
+        log.success(`Pulled ${label(app)}: ${Object.keys(state.tables).length} tables, ${Object.keys(state.queries).length} queries, ${Object.keys(state.hooks).length} hooks, ${Object.keys(state.routes).length} routes`);
+        if (state.queryState.draft) log.warn('The server has unpublished query changes; they were pulled as they are');
+    }
+
+    // foctl backend check - local only
+    static async check() {
+        const config = loadProject();
+        const result = backend.check(project.backendDir(config), { organisation: config.organisation, app: config.app });
+        result.warnings.forEach(w => log.warn(w));
+        result.errors.forEach(e => log.error(e));
+        if (args.json) log.json(result);
+        if (result.errors.length) {
+            process.exitCode = 1;
+            return;
+        }
+        log.success(`backend/ looks right${result.warnings.length ? ` (${result.warnings.length} warning(s))` : ''}`);
+    }
+
+    // foctl backend diff [--to live|staging]
+    static async diff() {
+        const config = loadProject();
+        const app = appFor(config, args.to || 'live');
+        const local = backend.read(project.backendDir(config));
+        if (local.errors.length) throw new Error(local.errors.join('\n'));
+        const server = await fetchAsLive(config, app);
+        const changes = backend.diff(local, server);
+        changes.settings = settingsChanges(local, args.to || 'live', server);
+        printChanges(app, changes);
+        if (args.json) log.json(changes);
+    }
+
+    /**
+     * foctl backend pack [--to <target>] [--out backend.zip] - the import archive push would send, written to a file
+     * (also importable with "foctl app import" or the console's Import page). With --to the queries are merged over that
+     * app's set and the schema target is set only when it has pending migrations; without it the archive holds backend/ as is
+     * (its queries replace the app's set on import).
+     */
+    static async pack() {
+        const config = loadProject();
+        const dir = project.backendDir(config);
+        const errors = backend.check(dir, { organisation: config.organisation, app: config.app }).errors;
+        if (errors.length) {
+            errors.forEach(e => log.error(e));
+            throw new Error('Fix the errors above (foctl backend check) before packing');
+        }
+        const local = backend.read(dir);
+        const name = args.to || null;
+        const versions = Object.keys(local.migrations).sort(promote.compareVersions);
+        let options = { queries: local.queries, routes: local.routes, schemaRequired: versions[versions.length - 1] || null };
+        if (name) {
+            const server = await fetchAsLive(config, appFor(config, name));
+            const pending = backend.pendingMigrations(local.migrations, server.versions);
+            options = { queries: Object.assign({}, server.queries, local.queries), routes: local.routes, schemaRequired: pending[pending.length - 1] || null };
+        } else {
+            log.warn('No --to: the archive\'s queries replace the app\'s whole set when imported');
+        }
+        const built = backend.pack(dir, local, options);
+        const keyApp = name ? keyAppName(config, name) : config.app;
+        const meta = Object.assign({ self: promote.selfKey(config.organisation, keyApp), directories: backend.archiveDirectories(built.files) }, built.meta);
+        const out = path.resolve(String(args.out || `${config.app}-backend.zip`));
+        await Transfer.writeArchive(out, meta, built.files, built.rootFiles);
+        log.success(`Wrote ${out}: ${Object.keys(built.files).length} file(s), ${Object.keys(options.queries || {}).length} queries, ${Object.keys(options.routes || {}).length} routes${built.meta.schemaRequired ? `, schema target ${built.meta.schemaRequired}` : ''}`);
+    }
+
+    // foctl backend push --to local|staging|live [--dry-run] [--yes] [--draft] [--prune] [--force]
+    static async push() {
+        const config = loadProject();
+        await pushTarget(config, args.to || project.DEFAULT_TARGET, { dryRun: !!args['dry-run'], yes: !!args.yes, force: !!args.force,
+            prune: !!args.prune, draft: !!args.draft, json: !!args.json });
+    }
+
+    /**
+     * foctl backend dev [--to local] [--no-initial] - watches backend/ and pushes each change to the target as it is saved;
+     * runs the target's "restart" command after hook changes (hooks only load on restart). Local only unless --force.
+     */
+    static async dev() {
+        const config = loadProject();
+        const name = args.to || 'local';
+        if (name !== 'local' && !args.force) throw new Error(`dev pushes on every save, so it only runs against "local" - pass --force to point it at ${name}`);
+        const app = appFor(config, name);
+        const dir = project.backendDir(config);
+        if (args.initial !== false) await pushTarget(config, name, { yes: true, force: true });
+        log.title(`Watching ${path.relative(process.cwd(), dir) || dir} -> ${label(app)} (Ctrl+C to stop)`);
+        if (!app.restart) log.info(`No restart command for "${name}": hook changes load after you restart the API server (set targets.${name}.restart)`);
+
+        let queued = new Set();
+        let timer = null;
+        let running = Promise.resolve();
+        const flush = () => {
+            const rels = [...queued];
+            queued = new Set();
+            running = running.then(() => devPush(config, app, dir, rels)).catch(e => log.error(e.message || String(e)));
+        };
+        fs.watch(dir, { recursive: true }, (event, filename) => {
+            if (!filename) return;
+            queued.add(filename);
+            clearTimeout(timer);
+            timer = setTimeout(flush, 400);
+        });
+        await new Promise(() => {});
+    }
+
+    static staging = Staging;
+}
+
+module.exports = Backend;
