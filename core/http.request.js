@@ -22,7 +22,7 @@ exports.httpRequestObject = (method, path, body, appInfo, basicMode) => {
     const bearer = sessionData && sessionData.tokens && sessionData.tokens.bearer;
     const useBasic = basicMode || !bearer;
     if (useBasic && !appKey) {
-        throw new Error(`No app key configured for environment "${env.env}" - set "appId" in ${require('./utils').getPath('.env')} (or run "foctl config set --env.${env.env}.appId=<key>")`);
+        throw new Error(`No app key configured for environment "${env.env}" - set "appId" in ${require('./utils').getConfigPath('.env')} (or run "foctl config set --env.${env.env}.appId=<key>")`);
     }
     const accessToken = useBasic ? appKey : bearer;
     // the API rejects any request whose X-REQ-OPTS has no org/app ("incomplete or malformed")

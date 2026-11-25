@@ -1,9 +1,9 @@
 const minimist = require('minimist');
 const args = minimist(process.argv);
-const { getPath, getFile, writePrivate, ensurePrivate } = require('./utils');
+const { getConfigPath, readFile, writePrivate, ensurePrivate } = require('./utils');
 const envPath = '.env';
-ensurePrivate(getPath(envPath));
-const envVars = getFile(envPath, true);
+ensurePrivate(getConfigPath(envPath));
+const envVars = readFile(getConfigPath(envPath), true);
 
 class Envs {
     static args = args;
@@ -16,13 +16,32 @@ class Envs {
         organisation: ""
     };
     // holds the app key: owner-only
-    static setConfig = value => writePrivate(getPath(envPath), JSON.stringify(value, null, 3));
+    static setConfig = value => writePrivate(getConfigPath(envPath), JSON.stringify(value, null, 3));
     static getConfig = () => (envVars || {});
 }
 
+// fo.project.json's env (the repo's choice) wins over the config's default
+let projectEnv = null;
+let projectTarget = null;
+try {
+    const project = require('./project');
+    const config = project.read();
+    if (config) project.validate(config);
+    projectEnv = project.selectedEnv(config, args);
+    projectTarget = project.selectedTarget(config, args);
+} catch (e) {
+    if (/must be an http/.test(e.message)) throw e;
+}
 if (envVars) {
-    Object.assign(Envs.config, envVars[envVars.default] || {});
-    Envs.env = envVars.default || Envs.env;
+    const name = projectEnv || envVars.default || Envs.env;
+    if (projectEnv && !envVars[projectEnv]) throw new Error(`This project's target uses environment "${projectEnv}", which isn't in ${getConfigPath(envPath)}`);
+    Object.assign(Envs.config, envVars[name] || {});
+    Envs.env = name;
+}
+// a target's own address (fo.project.json) wins over its environment's
+if (projectTarget) {
+    if (projectTarget.apiHost) Envs.config.apiHost = projectTarget.apiHost.replace(/\/+$/, '');
+    if (projectTarget.origin) Envs.config.origin = projectTarget.origin.replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
 
 module.exports = Envs

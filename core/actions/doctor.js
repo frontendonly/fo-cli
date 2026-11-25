@@ -38,7 +38,7 @@ module.exports = async () => {
     let parsed = null;
     try { parsed = new URL(host); } catch (e) {}
     if (!parsed) {
-        results.push(fail('API host', `invalid apiHost "${host}" in ${utils.getPath('.env')}`));
+        results.push(fail('API host', `invalid apiHost "${host}" in ${utils.getConfigPath('.env')}`));
     } else {
         const local = /^(localhost|127\.|.*\.local$)/.test(parsed.hostname);
         results.push(parsed.protocol === 'https:' || local ? ok('API host', `${host} (env "${env.env}")`) : warn('API host', `${host} is not https - credentials travel unencrypted`));
@@ -68,7 +68,7 @@ module.exports = async () => {
     }
 
     const appKey = env.config.appId || env.config.apiKey || env.config.appKey;
-    results.push(appKey ? ok('App key', `set for "${env.env}"`) : fail('App key', `missing for "${env.env}" - add "appId" to ${utils.getPath('.env')}`));
+    results.push(appKey ? ok('App key', `set for "${env.env}"`) : fail('App key', `missing for "${env.env}" - add "appId" to ${utils.getConfigPath('.env')}`));
     results.push(env.config.organisation && env.config.appName
         ? ok('Platform app', `${env.config.organisation}/${env.config.appName}`)
         : fail('Platform app', `"organisation"/"appName" not set for "${env.env}" - the API rejects every request; run: foctl config set --env.${env.env}.organisation=<org> --env.${env.env}.appName=<app>`));
@@ -82,11 +82,13 @@ module.exports = async () => {
         results.push(ok('Session', `${who}${expires ? `, token ${Date.now() < expires ? 'valid until' : 'expired at (renews on next use)'} ${new Date(expires).toLocaleString()}` : ''}`));
     }
 
-    for (const [label, file] of [['Session file', utils.getHomePath('session')], ['Project config', utils.getPath('.env')]]) {
+    for (const [label, file] of [['Session file', utils.getHomePath('session')], ['Project config', utils.getConfigPath('.env')]]) {
         if (!fs.existsSync(file)) continue;
         results.push(isPrivate(file) ? ok(label, `${file} (owner only)`) : fail(label, `${file} is readable by other users - run: chmod 600 "${file}"`));
     }
 
+    if (utils.folders.mode === 'legacy') results.push(warn('Data folder', `${path.resolve(utils.LEGACY_FOLDER)} is inside this repo - run "foctl migrate" to move it to ~/.foctl`));
+    else results.push(ok('Data folder', utils.getPath()));
     const dataFolder = utils.getPath();
     const ignored = gitIgnored(path.join(dataFolder, '.env'));
     if (ignored === false) results.push(fail('Git ignore', `${dataFolder}/ is inside a git repository and not ignored - add it to .gitignore`));

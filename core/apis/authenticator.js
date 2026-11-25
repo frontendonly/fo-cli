@@ -68,12 +68,17 @@ class Authenticator {
         return true;
     }
 
-    // --auth <file>: KEY=value lines (FOCTL_EMAIL, FOCTL_PASSWORD); must be owner-only and, inside a repository,
-    // git-ignored
-    static authFile() {
+    // KEY=value lines (FOCTL_EMAIL, FOCTL_PASSWORD, FOCTL_OTP): --auth <file>, else auth.<env>.env or auth.env in the
+    // config folder (the repo's .focli until migrated, else ~/.foctl); must be owner-only and, inside a repository, git-ignored
+    static authFilePath() {
         const value = env.args.auth || env.args['auth-file'];
-        if (!value || value === true) return {};
-        const file = path.resolve(String(value));
+        if (value && value !== true) return path.resolve(String(value));
+        return [`auth.${env.env}.env`, 'auth.env'].map(name => utils.getConfigPath(name)).find(file => fs.existsSync(file)) || null;
+    }
+
+    static authFile() {
+        const file = Authenticator.authFilePath();
+        if (!file) return {};
         if (authFileCache && authFileCache.file === file) return authFileCache.values;
         if (!fs.existsSync(file)) throw new Error(`Auth file not found: ${file}`);
         utils.assertPrivateFile(file);
@@ -133,7 +138,10 @@ class Authenticator {
                 const httpRequest = httpRequestClient.httpRequestObject('POST', '/oauth/assume/role', appInfo, null, true);
                 httpRequestClient.setAuthorization(httpRequest);
                 httpRequestClient.httpClient(httpRequest).then(response => {
-                    const token = response.token;
+                    // the server answers { accessToken } (oauth.php); older builds sent { token }
+                    const body = (response && response.result) || response || {};
+                    const token = body.accessToken || body.token;
+                    if (!token) return reject(new Error(`Could not assume a role for ${appInfo.organisation}/${appInfo.appName}: the server returned no token`));
                     session.storeAssumedRoleToken(appInfo, token);
                     resolve(token);
                 }, reject);

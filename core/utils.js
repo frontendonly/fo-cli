@@ -3,16 +3,59 @@ const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
 const { log } = require('./ui');
-// Same default as core/actions/init.js, so an un-init'd project still gets a
-// central folder instead of silently scattering files across the project root.
-let jeliFolderPath = '.focli';
+const project = require('./project');
 const sizes = ['B','KB', 'MB', 'GB', 'TB'];
+const HOME_ROOT = path.join(os.homedir(), '.foctl');
+const LEGACY_FOLDER = '.focli';
 
-try {
-    jeliFolderPath = fs.readFileSync('.focli-path').toString('utf-8');
-} catch(e) {}
+const expandHome = value => value.replace(/^~(?=$|[\\/])/, os.homedir());
 
-fs.mkdirSync(jeliFolderPath, { recursive: true });
+// .focli-path (trimmed, ~ expanded) overrides everything: the folder holds .env and the data, flat, as before
+const readOverride = () => {
+    try {
+        const raw = fs.readFileSync('.focli-path', 'utf-8').trim();
+        return raw ? expandHome(raw) : null;
+    } catch (e) {
+        return null;
+    }
+};
+
+// fo.project.json's env, else the config's default, else prod
+const resolveEnvName = configRoot => {
+    try {
+        const projectEnv = project.selectedEnv(project.read(), require('minimist')(process.argv));
+        if (projectEnv) return projectEnv;
+    } catch (e) {}
+    try {
+        return JSON.parse(fs.readFileSync(path.join(configRoot, '.env'), 'utf-8')).default || 'prod';
+    } catch (e) {
+        return 'prod';
+    }
+};
+
+// where config (.env) and data live: an override, a not-yet-migrated ./.focli, or ~/.foctl (config) + ~/.foctl/<env> (data)
+const resolveFolders = () => {
+    const override = readOverride();
+    if (override) return { configRoot: override, dataRoot: override, mode: 'override' };
+    if (fs.existsSync(path.join(LEGACY_FOLDER, '.env')) || fs.existsSync(path.join(LEGACY_FOLDER, 'fo.json'))) {
+        return { configRoot: LEGACY_FOLDER, dataRoot: LEGACY_FOLDER, mode: 'legacy' };
+    }
+    return { configRoot: HOME_ROOT, dataRoot: path.join(HOME_ROOT, resolveEnvName(HOME_ROOT)), mode: 'home' };
+};
+
+const folders = resolveFolders();
+let jeliFolderPath = folders.dataRoot;
+fs.mkdirSync(jeliFolderPath, { recursive: true, mode: 0o700 });
+if (folders.mode === 'home') {
+    try { fs.chmodSync(HOME_ROOT, 0o700); fs.chmodSync(jeliFolderPath, 0o700); } catch (e) {}
+}
+
+exports.HOME_ROOT = HOME_ROOT;
+exports.LEGACY_FOLDER = LEGACY_FOLDER;
+exports.folders = folders;
+exports.expandHome = expandHome;
+exports.resolveFolders = resolveFolders;
+exports.getConfigPath = (...args) => path.join.apply(path, [folders.configRoot].concat(args));
 
 const foJsonPath = path.join(jeliFolderPath, 'fo.json');
 exports.foJson = {

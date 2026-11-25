@@ -7,6 +7,9 @@ const path = require('path');
 // isolated home, so the real ~/.foctl/session is never touched
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-home-'));
 delete process.env.FOCTL_OTP;
+// its own environment, so the tests never depend on (or read) a developer's ~/.foctl
+fs.mkdirSync(path.join(process.env.HOME, '.foctl'), { recursive: true });
+fs.writeFileSync(path.join(process.env.HOME, '.foctl', '.env'), JSON.stringify({ default: 'prod', prod: { apiHost: 'https://api.test', appId: 'test-key', organisation: 'TestOrg', appName: 'testApp' } }));
 
 const calls = [];
 let server = () => { throw new Error('no handler'); };
@@ -119,4 +122,14 @@ test('--auth refuses files other users can read, or that git could commit', { sk
     args.auth = path.join(dir, '.', 'auth.env');
     await assert.rejects(login(), /inside a git repository and not ignored/);
     delete args.auth;
+});
+
+test('assuming a role reads the server\'s { accessToken } and caches it; no token is an error, not a silent null', async () => {
+    reset();
+    server = () => ({ tokens: TOKENS, userInfo: { email: 'a@b.c' } });
+    await login();
+    server = url => (url === '/oauth/assume/role' ? { accessToken: 'app-token' } : {});
+    assert.strictEqual(await Authenticator.assumeRole({ organisation: 'Acme', appName: 'shop' }, true), 'app-token');
+    server = url => (url === '/oauth/assume/role' ? {} : {});
+    await assert.rejects(() => Authenticator.assumeRole({ organisation: 'Acme', appName: 'other' }, true), /returned no token/);
 });
