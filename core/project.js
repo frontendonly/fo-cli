@@ -30,6 +30,9 @@ const validate = config => {
     Object.entries(config.targets || {}).forEach(([name, t]) => {
         ['apiHost', 'origin'].filter(key => t && t[key] && !/^https?:\/\/[^\s/]+/.test(t[key]))
             .forEach(key => { throw new Error(`${FILE}: targets.${name}.${key} must be an http(s):// address`); });
+        if (t && t.deployment !== undefined && t.deployment !== false && !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(String(t.deployment)) && !/^[\w-]+$/.test(String(t.deployment))) {
+            throw new Error(`${FILE}: targets.${name}.deployment must be a deployment name (e.g. prod) or a host name (e.g. abc.frontendonly.com)`);
+        }
     });
     return config;
 };
@@ -51,7 +54,7 @@ const target = (config, name = DEFAULT_TARGET) => {
             appName: configured.app || config.app,
             env: configured.env || config.env || null,
             restart: configured.restart || null
-        }, configured.replicaOf ? { replicaOf: configured.replicaOf } : {}, configured.apiHost ? { apiHost: configured.apiHost } : {}, configured.origin ? { origin: configured.origin } : {});
+        }, configured.replicaOf ? { replicaOf: configured.replicaOf } : {}, configured.deployment !== undefined ? { deployment: configured.deployment } : {}, configured.apiHost ? { apiHost: configured.apiHost } : {}, configured.origin ? { origin: configured.origin } : {});
     }
     if (name === 'live') return { organisation: config.organisation, appName: config.app, env: config.env || null, restart: null };
     if (name === 'staging') {
@@ -80,4 +83,15 @@ const selectedEnv = (config, argv = {}) => {
 
 const backendDir = config => path.join(config.root, config.backend || 'backend');
 
-module.exports = { FILE, DEFAULT_TARGET, findRoot, read, write, validate, target, selectedTarget, selectedEnv, backendDir };
+// a deployment name (prod) -> its host, from the app's deployment list; null for one the platform itself serves
+const isHostName = value => /\./.test(String(value));
+const deploymentHost = (deployments, name) => {
+    const match = (deployments || []).find(d => d && d.envName === name);
+    if (!match) throw new Error(`No deployment named "${name}" - the app has: ${(deployments || []).map(d => d && d.envName).filter(Boolean).join(', ') || 'none'}`);
+    if (match.standalone === false) return null;
+    const host = (((match.instance || {}).domains || [])[0] || {}).name;
+    if (!host) throw new Error(`Deployment "${name}" has no domain yet`);
+    return host;
+};
+
+module.exports = { FILE, DEFAULT_TARGET, findRoot, read, write, validate, target, selectedTarget, selectedEnv, backendDir, isHostName, deploymentHost };

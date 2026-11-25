@@ -133,3 +133,26 @@ test('assuming a role reads the server\'s { accessToken } and caches it; no toke
     server = url => (url === '/oauth/assume/role' ? {} : {});
     await assert.rejects(() => Authenticator.assumeRole({ organisation: 'Acme', appName: 'other' }, true), /returned no token/);
 });
+
+test('foctl auth set / show / rm: owner-only files the sign-in finds, password never shown', () => {
+    const { execFileSync } = require('child_process');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-auth-home-'));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-auth-cwd-'));
+    fs.mkdirSync(path.join(home, '.foctl'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.foctl', '.env'), JSON.stringify({ default: 'local', local: { apiHost: 'http://x' }, prod: { apiHost: 'https://y' } }));
+    const run = (argv, extraEnv = {}) => execFileSync(process.execPath, [path.join(__dirname, '../index.js'), 'auth', ...argv],
+        { cwd, env: Object.assign({}, process.env, { HOME: home, FOCTL_PASSWORD: '' }, extraEnv) }).toString();
+    run(['set', '--env', 'prod', '--email', 'ops@example.com'], { FOCTL_PASSWORD: 'p"w # with#hash' });
+    run(['set', '--shared', '--email', 'dev@example.com'], { FOCTL_PASSWORD: 'local-pw' });
+    const prodFile = path.join(home, '.foctl', 'auth.prod.env');
+    assert.strictEqual(fs.statSync(prodFile).mode & 0o777, 0o600);
+    const { parseEnvFile } = require('../core/envfile');
+    assert.deepStrictEqual(parseEnvFile(fs.readFileSync(prodFile, 'utf8')), { FOCTL_EMAIL: 'ops@example.com', FOCTL_PASSWORD: 'p"w # with#hash' }, 'any password reads back exactly');
+    const shown = JSON.parse(run(['show', '--json']));
+    assert.deepStrictEqual(shown, [{ environment: 'local', file: 'auth.env', email: 'dev@example.com' }, { environment: 'prod', file: 'auth.prod.env', email: 'ops@example.com' }]);
+    assert.ok(!run(['show']).includes('pw'), 'passwords are never printed');
+    run(['set', '--env', 'prod'], { FOCTL_PASSWORD: 'new-pw' });
+    assert.strictEqual(parseEnvFile(fs.readFileSync(prodFile, 'utf8')).FOCTL_EMAIL, 'ops@example.com', 'changing the password keeps the email');
+    run(['rm', '--env', 'prod', '--yes']);
+    assert.ok(!fs.existsSync(prodFile));
+});

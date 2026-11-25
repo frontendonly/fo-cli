@@ -356,3 +356,21 @@ test('app settings: shared file with per-target overrides, allowlisted, compared
     assert.ok(!('whitelistedDomains' in JSON.parse(fs.readFileSync(path.join(pulled, 'app/settings.json'), 'utf-8'))));
     assert.ok(backend.devPlan(['app/settings.live.json'], null).settings);
 });
+
+test('a standalone deployment target sends app requests to its own host; the name must be a host', () => {
+    const config = { organisation: 'Acme', app: 'shop', targets: { live: { env: 'prod', deployment: 'abc123.frontendonly.com' } } };
+    assert.strictEqual(project.target(config, 'live').deployment, 'abc123.frontendonly.com');
+    const req = require('../core/http.request').httpRequestObject('GET', '/database/queries', null, { organisation: 'Acme', appName: 'shop', env: 'abc123.frontendonly.com' }, true);
+    assert.ok(req.url.startsWith('https://abc123.frontendonly.com/api/'), req.url);
+    assert.throws(() => project.write(tmp(), { organisation: 'Acme', app: 'shop', targets: { live: { deployment: 'https://abc.com/api' } } }), /deployment name \(e.g. prod\) or a host name/);
+});
+
+test('a target\'s deployment can be a name, resolved to its host from the app\'s deployment list', () => {
+    const deployments = [{ envName: 'default', instance: { domains: [] } }, { envName: 'prod', instance: { id: 'i1', domains: [{ name: 'abc123.frontendonly.com' }, { name: 'www.example.com' }] } }];
+    assert.strictEqual(project.deploymentHost(deployments, 'prod'), 'abc123.frontendonly.com', 'the first domain');
+    assert.throws(() => project.deploymentHost(deployments, 'staging'), /No deployment named "staging" - the app has: default, prod/);
+    assert.throws(() => project.deploymentHost(deployments, 'default'), /has no domain yet/);
+    assert.ok(project.isHostName('abc123.frontendonly.com') && !project.isHostName('prod'));
+    assert.doesNotThrow(() => project.write(tmp(), { organisation: 'Acme', app: 'shop', targets: { live: { deployment: 'prod' } } }));
+    assert.throws(() => project.write(tmp(), { organisation: 'Acme', app: 'shop', targets: { live: { deployment: 'prod env' } } }), /deployment name/);
+});

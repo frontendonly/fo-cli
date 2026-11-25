@@ -7,11 +7,12 @@ const { args } = require('./env');
 // /v2/deployments/:provider/* routes with the user's own token (org admins only, checked server-side).
 const unwrap = res => (res && res.result !== undefined ? res.result : res);
 
-async function loadDeployments(orgAndApp) {
+// all: also the deployments the platform itself serves (no instance)
+async function loadDeployments(orgAndApp, all = false) {
     const records = await fetch([{ organisation: orgAndApp.organisation, db_name: orgAndApp.appName }], { tableName: 'user_db' });
     const record = (records || [])[0];
     if (!record) throw new Error(`Application ${orgAndApp.appName} not found in ${orgAndApp.organisation}`);
-    return ((record.metadata || {}).deployments || []).filter(d => d && d.instance && d.instance.id);
+    return ((record.metadata || {}).deployments || []).filter(d => d && (all || (d.instance && d.instance.id)));
 }
 
 // --deployment <envName> picks one; a single deployment is used as-is; otherwise ask

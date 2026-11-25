@@ -13,11 +13,35 @@ const backendApi = require('../backend-api');
 const promote = require('../promote');
 const Transfer = require('../transfer');
 
-// what API calls get for a target: org and app only. A target's env is an environment name, but an app object's
-// "env" is read by http.request as a deployment host (https://<env>/api), so it must not be passed along
-const appFor = (config, name) => {
+// what API calls get for a target: org and app, and its standalone deployment host as "env" - http.request reads an app
+// object's env as a deployment host (https://<env>/api), so the target's environment name must never go there
+// sign-in and the role request go to the target's apiHost (the platform); the app's own requests go to its standalone
+// deployment when it has one - http.request sends them to https://<env>/api. Which deployment: the target's
+// "deployment" (a host, or a deployment name looked up), else the standalone deployment named like the target's env;
+// "deployment": false keeps everything on apiHost.
+const resolvedHosts = {};
+const appFor = async (config, name) => {
     const t = project.target(config, name);
-    return { organisation: t.organisation, appName: t.appName, restart: t.restart };
+    const app = { organisation: t.organisation, appName: t.appName, restart: t.restart };
+    if (t.deployment === false) return app;
+    if (t.deployment && project.isHostName(t.deployment)) return Object.assign(app, { env: t.deployment });
+    const wanted = t.deployment || t.env;
+    if (!wanted) return app;
+    const key = `${t.organisation}/${t.appName}/${wanted}`;
+    if (!(key in resolvedHosts)) {
+        let deployments = [];
+        try {
+            deployments = await require('../deployments-api').loadDeployments(app, true);
+        } catch (e) {
+            if (t.deployment) throw e;
+            log.warn(`Could not read ${t.organisation}/${t.appName}'s deployments (${e.message || e}); using ${t.apiHost || 'the environment\'s API host'}`);
+        }
+        const standalone = deployments.filter(d => t.deployment || d.standalone);
+        resolvedHosts[key] = t.deployment || standalone.some(d => d.envName === wanted) ? project.deploymentHost(standalone, wanted) : null;
+        if (resolvedHosts[key]) log.info(`${t.appName} runs on its "${wanted}" deployment: ${resolvedHosts[key]}`);
+        else if (t.deployment) log.info(`${t.appName}'s "${wanted}" deployment is served by the platform (${require('../env').config.apiHost})`);
+    }
+    return resolvedHosts[key] ? Object.assign(app, { env: resolvedHosts[key] }) : app;
 };
 
 const loadProject = () => {
@@ -63,7 +87,9 @@ const printChanges = (app, changes) => {
     const lines = [];
     lines.push(changes.pending.length ? `Migrations to apply: ${changes.pending.join(', ')}` : 'Migrations: none pending');
     const steps = changes.tables.steps;
-    lines.push(steps.length ? `Tables: ${steps.length} difference(s) no migration covers - not pushed; write a migration` : 'Tables: match');
+    lines.push(!steps.length ? 'Tables: match' : changes.pending.length
+        ? `Tables: ${steps.length} difference(s) from the server's current tables - the pending migrations should cover them`
+        : `Tables: ${steps.length} difference(s) no migration covers - not pushed; write a migration`);
     lines.push(`Queries: ${changes.queries.added.length} new, ${changes.queries.changed.length} changed${changes.queries.serverOnly.length ? `, ${changes.queries.serverOnly.length} only on the server (kept; --prune removes them)` : ''}`);
     lines.push(`Hooks: ${changes.hooks.added.length} new, ${changes.hooks.changed.length} changed`);
     if (changes.settings) lines.push(`Settings: ${changes.settings.keys.length ? changes.settings.keys.join(', ') : 'match'}`);
@@ -123,7 +149,7 @@ const reportImport = (app, result = {}) => {
 // the push steps, shared by push and dev: check, compare, then one import the platform applies (files, queries, routes,
 // schema target); the database engine runs the migrations itself
 const pushTarget = async (config, name, opts = {}) => {
-    const app = appFor(config, name);
+    const app = await appFor(config, name);
     const dir = project.backendDir(config);
     const errors = backend.check(dir, { organisation: config.organisation, app: config.app }).errors;
     if (errors.length) {
@@ -259,7 +285,7 @@ class Staging {
         const name = String(args.name || config.staging || `${config.app}-staging`);
         if (!(await confirmOrStop(`Create ${config.organisation}/${name} as a structure-only copy of ${config.organisation}/${config.app}?`))) return;
         await httpClient('POST', '/application/replicate', { name, organisation: config.organisation, fromApp: config.app, fromOrg: config.organisation, includeDB: true, type: 0 },
-            appFor(config, 'live'));
+            await appFor(config, 'live'));
         // a replica's imports are signed with its source app's key
         const live = project.target(config, 'live');
         config.targets = Object.assign({}, config.targets || {}, { staging: { env: live.env || undefined, app: name, replicaOf: live.appName, apiHost: live.apiHost } });
@@ -273,7 +299,7 @@ class Backend {
     // foctl backend pull [--from live|staging] - server tables, queries and hooks -> backend/
     static async pull() {
         const config = loadProject();
-        const app = appFor(config, args.from || 'live');
+        const app = await appFor(config, args.from || 'live');
         const state = await fetchAsLive(config, app);
         backend.write(project.backendDir(config), Object.assign({}, state, { settings: backend.pickSettings(state.config), settingsTarget: args.from || 'live' }));
         saveSnapshot(app, state);
@@ -298,7 +324,7 @@ class Backend {
     // foctl backend diff [--to live|staging]
     static async diff() {
         const config = loadProject();
-        const app = appFor(config, args.to || 'live');
+        const app = await appFor(config, args.to || 'live');
         const local = backend.read(project.backendDir(config));
         if (local.errors.length) throw new Error(local.errors.join('\n'));
         const server = await fetchAsLive(config, app);
@@ -327,7 +353,7 @@ class Backend {
         const versions = Object.keys(local.migrations).sort(promote.compareVersions);
         let options = { queries: local.queries, routes: local.routes, schemaRequired: versions[versions.length - 1] || null };
         if (name) {
-            const server = await fetchAsLive(config, appFor(config, name));
+            const server = await fetchAsLive(config, await appFor(config, name));
             const pending = backend.pendingMigrations(local.migrations, server.versions);
             options = { queries: Object.assign({}, server.queries, local.queries), routes: local.routes, schemaRequired: pending[pending.length - 1] || null };
         } else {
@@ -356,7 +382,7 @@ class Backend {
         const config = loadProject();
         const name = args.to || 'local';
         if (name !== 'local' && !args.force) throw new Error(`dev pushes on every save, so it only runs against "local" - pass --force to point it at ${name}`);
-        const app = appFor(config, name);
+        const app = await appFor(config, name);
         const dir = project.backendDir(config);
         if (args.initial !== false) await pushTarget(config, name, { yes: true, force: true });
         log.title(`Watching ${path.relative(process.cwd(), dir) || dir} -> ${label(app)} (Ctrl+C to stop)`);

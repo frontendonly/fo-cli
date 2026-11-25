@@ -34,7 +34,9 @@ try {
 }
 if (envVars) {
     const name = projectEnv || envVars.default || Envs.env;
-    if (projectEnv && !envVars[projectEnv]) throw new Error(`This project's target uses environment "${projectEnv}", which isn't in ${getConfigPath(envPath)}`);
+    if (projectEnv && (projectEnv === 'default' || !envVars[projectEnv] || typeof envVars[projectEnv] !== 'object')) {
+        throw new Error(`This project's target uses environment "${projectEnv}", which isn't in ${getConfigPath(envPath)} (env is a foctl environment such as ${Object.keys(envVars).filter(k => k !== 'default').join(', ')}; put a deployment's name in "deployment")`);
+    }
     Object.assign(Envs.config, envVars[name] || {});
     Envs.env = name;
 }

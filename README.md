@@ -57,6 +57,7 @@ foctl <command> <method> [...args]
 | `backend` | `pull` / `check` / `diff` / `pack` / `push` / `dev` / `staging create` | The app's tables, migrations, stored queries and hooks kept in the repo's `backend/` - see below |
 | `migrate` | | Moves a repo's old `.focli/` folder into `~/.foctl` (`--dry-run`, `--keep`); see [Local data files](#local-data-files) |
 | `login` / `details` | | Sign in (see below) / show the environment and the signed-in user |
+| `auth` | `set` / `show` / `rm` | The sign-in credentials files (`~/.foctl/auth[.<env>].env`), see [Signing in](#signing-in) |
 | `serve` | `start [dirPath]` | Local static file server for previewing a build (`--port`, `--dir`, defaults `dist`:8080). Local only (`127.0.0.1`) unless `--host=0.0.0.0` |
 
 Most commands prompt for an org/app selection automatically when needed.
@@ -79,8 +80,19 @@ FOCTL_EMAIL=you@example.com
 FOCTL_PASSWORD="your password"
 ```
 
-The file must be readable only by you (`chmod 600`) and, if it's inside a git repository, git-ignored - otherwise
-login refuses to use it. Any command that needs a session signs in the same way when the session has expired, so with
+`foctl auth` manages those files, so there's no editor or `chmod` involved:
+
+```
+foctl auth set --env prod          # asks for the email and password (hidden); writes ~/.foctl/auth.prod.env, owner-only
+foctl auth set --to live           # the same for a project target's environment
+foctl auth set --shared            # ~/.foctl/auth.env, for every environment without its own file
+foctl auth show                    # which file each environment signs in with, and its email (never the password)
+foctl auth rm --env prod
+```
+
+`set` keeps whatever is already in the file (run it again to change just the password); `FOCTL_PASSWORD` and
+`--email` answer it in scripts. The file must be readable only by you (`chmod 600`) and, if it's inside a git
+repository, git-ignored - otherwise login refuses to use it. Any command that needs a session signs in the same way when the session has expired, so with
 an auth file (and `--remember-device` for 2FA) commands run without prompts.
 
 If your account has **two-step sign-in (2FA)** turned on, login then asks for the 6-digit code from your
