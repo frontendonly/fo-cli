@@ -59,3 +59,61 @@ test('fo.deploy.json merges defaults with the project; flags win; credentials ar
     fs.writeFileSync(path.join(dir, 'fo.deploy.json'), JSON.stringify({ defaults: { S3_BUCKET_SECRET: 'x' } }));
     assert.throws(() => loadDeployConfig(dir, 'web'), /must not contain credentials/);
 });
+
+test('a direct deploy without --env finds ~/.foctl/secrets/<repo>/deploy[.<project>].env', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { execFileSync } = require('child_process');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-home-'));
+    const repo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-repo-')), 'site-web');
+    fs.mkdirSync(repo);
+    const secrets = path.join(home, '.foctl', 'secrets', 'site-web');
+    fs.mkdirSync(secrets, { recursive: true });
+    const find = project => execFileSync(process.execPath, ['-e',
+        `const b=require(${JSON.stringify(path.join(__dirname, '../core/actions/buckets'))}).internals;const f=b.defaultDeployEnvFile(process.cwd(), ${JSON.stringify(project)});console.log(f?require('path').basename(f):'none')`],
+        { cwd: repo, env: Object.assign({}, process.env, { HOME: home }) }).toString().trim();
+    assert.strictEqual(find('frontend-only'), 'none');
+    fs.writeFileSync(path.join(secrets, 'deploy.env'), 'S3_BUCKET_KEY=k');
+    assert.strictEqual(find('frontend-only'), 'deploy.env');
+    fs.writeFileSync(path.join(secrets, 'deploy.frontend-only.env'), 'S3_BUCKET_KEY=k');
+    assert.strictEqual(find('frontend-only'), 'deploy.frontend-only.env', 'a project\'s own file wins');
+    assert.strictEqual(find('fo-site-builder'), 'deploy.env');
+});
+
+test('fo.deploy.json: --save records only the flags given; settings merge per project; credentials are refused', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { deploySettingsFromFlags, saveDeployConfig } = require('../core/actions/buckets').internals;
+    assert.deepStrictEqual(deploySettingsFromFlags({ gzip: true, purge: false, exclude: '*.map,raw/', cache: 'assets/**=public, max-age=60', concurrency: '8', yes: true }),
+        { exclude: ['*.map', 'raw/'], cache: { 'assets/**': 'public, max-age=60' }, gzip: true, purge: false, concurrency: 8 });
+    assert.deepStrictEqual(deploySettingsFromFlags({ 'dry-run': true }), {});
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-deploycfg-'));
+    fs.writeFileSync(path.join(root, 'fo.deploy.json'), JSON.stringify({ defaults: { gzip: true }, projects: { other: { prune: true }, site: { cache: { 'a/**': 'x' }, bucket: 'b1' } } }));
+    saveDeployConfig(root, 'site', { direct: true, cache: { 'assets/**': 'y' } });
+    const saved = JSON.parse(fs.readFileSync(path.join(root, 'fo.deploy.json'), 'utf8'));
+    assert.deepStrictEqual(saved.defaults, { gzip: true });
+    assert.deepStrictEqual(saved.projects.other, { prune: true });
+    assert.deepStrictEqual(saved.projects.site, { cache: { 'a/**': 'x', 'assets/**': 'y' }, bucket: 'b1', direct: true });
+    assert.throws(() => saveDeployConfig(root, 'site', { S3_BUCKET_KEY: 'k' }), /does not take S3_BUCKET_KEY/);
+    assert.throws(() => saveDeployConfig(root, 'site', { colour: 'red' }), /does not take colour/);
+});
+
+test('foctl buckets init writes a project\'s settings without a deploy, answering from flags', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { execFileSync } = require('child_process');
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-init-'));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-home-'));
+    fs.writeFileSync(path.join(repo, 'jeli.json'), JSON.stringify({ default: 'web', projects: { web: {}, admin: {} } }));
+    const run = argv => execFileSync(process.execPath, [path.join(__dirname, '../index.js'), 'buckets', 'init', ...argv], { cwd: repo, env: Object.assign({}, process.env, { HOME: home }) }).toString();
+    run(['web', '--direct', '--gzip', '--bucket', 'my-cdn', '--yes']);
+    const config = JSON.parse(fs.readFileSync(path.join(repo, 'fo.deploy.json'), 'utf8'));
+    assert.deepStrictEqual(config.projects.web, { direct: true, gzip: true, prune: false, exclude: ['*.map'], bucket: 'my-cdn',
+        cache: { 'assets/**': 'public, max-age=31536000, immutable' } });
+    run(['admin', '--yes']);
+    assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(repo, 'fo.deploy.json'), 'utf8')).projects), ['web', 'admin']);
+});

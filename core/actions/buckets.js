@@ -110,6 +110,40 @@ function loadDeployConfig(root, project) {
     return Object.assign({}, config.defaults || {}, (config.projects || {})[project] || {});
 }
 
+const DEPLOY_KEYS = ['bucket', 'exclude', 'cache', 'cacheControl', 'gzip', 'prune', 'purge', 'private', 'force', 'concurrency', 'direct'];
+
+// the deploy flags actually passed, as fo.deploy.json keys (what --save records)
+function deploySettingsFromFlags(flags = args) {
+    const out = {};
+    const bool = value => !['false', '0', 'no', false, 0].includes(typeof value === 'string' ? value.toLowerCase() : value);
+    if (flags.bucket !== undefined) out.bucket = String(flags.bucket);
+    if (flags.exclude !== undefined) out.exclude = listOf(flags.exclude);
+    if (flags.cache !== undefined) out.cache = parseCacheFlags(flags.cache);
+    if (flags['cache-control'] !== undefined) out.cacheControl = String(flags['cache-control']);
+    ['gzip', 'prune', 'private', 'force', 'direct', 'purge'].forEach(key => { if (flags[key] !== undefined) out[key] = bool(flags[key]); });
+    if (flags.concurrency !== undefined) out.concurrency = parseInt(flags.concurrency, 10) || 6;
+    return out;
+}
+
+// merges settings into fo.deploy.json's projects.<project> (other projects and keys are kept); refuses credentials
+function saveDeployConfig(root, project, settings) {
+    const file = path.join(root, 'fo.deploy.json');
+    const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8') || '{}') : {};
+    const unknown = Object.keys(settings).filter(key => !DEPLOY_KEYS.includes(key));
+    if (unknown.length) throw new Error(`fo.deploy.json does not take ${unknown.join(', ')} - keys: ${DEPLOY_KEYS.join(', ')}`);
+    config.projects = config.projects || {};
+    const current = config.projects[project] || {};
+    const merged = Object.assign({}, current, settings);
+    if (settings.cache) merged.cache = Object.assign({}, current.cache || {}, settings.cache);
+    config.projects[project] = merged;
+    const keysOf = value => (value && typeof value === 'object') ? Object.entries(value).flatMap(([k, v]) => [k, ...keysOf(v)]) : [];
+    if (keysOf(config).some(k => SECRET_KEYS.test(k) || /secret|password|token|apikey/i.test(k))) {
+        throw new Error('fo.deploy.json must not contain credentials - keep them in ~/.foctl/secrets/<repo>/deploy.env or an --env file');
+    }
+    fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
+    return { file, settings: merged };
+}
+
 // flags win over fo.deploy.json, which wins over the defaults
 function uploadOptions(config = {}) {
     const pick = (flagName, key, fallback) => args[flagName] !== undefined ? args[flagName] : (config[key] !== undefined ? config[key] : fallback);
@@ -342,12 +376,20 @@ const envFileArg = () => {
     return value ? path.resolve(String(value)) : null;
 };
 
-function loadDirectConfig() {
-    const file = envFileArg();
+// a direct deploy's credentials when no --env is given: ~/.foctl/secrets/<repo>/deploy.<project>.env, then deploy.env
+function defaultDeployEnvFile(root, project) {
+    const repo = path.basename(path.resolve(root));
+    return [project && `deploy.${project}.env`, 'deploy.env'].filter(Boolean)
+        .map(name => utils.getConfigPath('secrets', repo, name))
+        .find(file => fs.existsSync(file)) || null;
+}
+
+function loadDirectConfig(file = envFileArg()) {
     let values = {};
     if (file) {
         if (!fs.existsSync(file)) throw new Error(`Env file not found: ${file}`);
         utils.assertNotCommittable(file);
+        utils.assertPrivateFile(file);
         values = parseEnvFile(fs.readFileSync(file, 'utf8'));
         log.info(`Credentials from ${file}`);
     }
@@ -580,6 +622,44 @@ class Buckets {
         if (args.json) log.json(result);
     }
 
+    // foctl buckets init [project] [--direct] [--bucket] [--gzip] [--prune] [--exclude] [--yes] - creates or updates fo.deploy.json
+    // for a jeli.json project before any deploy; every question can be answered by its flag
+    static async init(projectArg) {
+        const configPath = path.resolve(flag('config', 'jeli.json'));
+        if (!fs.existsSync(configPath)) throw new Error(`jeli.json not found at ${configPath} - run from the project root or pass --config`);
+        const jeliConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        const projects = Object.keys(jeliConfig.projects || {});
+        const root = path.dirname(configPath);
+        let project = projectArg || args.project;
+        if (!project) ({ project } = await prompt({ type: 'list', name: 'project', message: 'Project', choices: projects, default: jeliConfig.default }));
+        if (!projects.includes(project)) throw new Error(`${project} is not a jeli.json project (${projects.join(', ')})`);
+        const current = loadDeployConfig(root, project);
+        const repo = path.basename(root);
+
+        const questions = [
+            { type: 'confirm', name: 'direct', default: !!current.direct, message: `Deploy straight to the bucket with local keys (~/.foctl/secrets/${repo}/deploy.env)? No = through the app's storage connection` },
+            { type: 'input', name: 'bucket', default: current.bucket || '', message: 'Bucket (blank: ask on the first deploy)' },
+            { type: 'confirm', name: 'gzip', default: !!current.gzip, message: 'Store text files gzip-compressed?' },
+            { type: 'confirm', name: 'prune', default: !!current.prune, message: 'Delete files from the bucket that are no longer in the build?' },
+            { type: 'input', name: 'exclude', default: listOf(current.exclude).join(',') || '*.map', message: 'Leave out (comma-separated, gitignore-style)' },
+            { type: 'confirm', name: 'longCache', default: !(current.cache && current.cache['assets/**']), message: 'Cache assets/** for a year (immutable)?' }
+        ];
+        // these are settings, not confirmations: --yes takes each one's default (a flag still answers it)
+        const bool = value => !['false', '0', 'no', false, 0].includes(typeof value === 'string' ? value.toLowerCase() : value);
+        const answers = args.yes
+            ? Object.fromEntries(questions.map(q => [q.name, args[q.name] === undefined ? q.default : (q.type === 'confirm' ? bool(args[q.name]) : String(args[q.name]))]))
+            : await prompt(questions);
+        const settings = { direct: !!answers.direct, gzip: !!answers.gzip, prune: !!answers.prune, exclude: listOf(answers.exclude) };
+        if (answers.bucket) settings.bucket = String(answers.bucket);
+        if (answers.longCache) settings.cache = { 'assets/**': 'public, max-age=31536000, immutable' };
+        const saved = saveDeployConfig(root, project, settings);
+        log.success(`Saved ${project} in ${saved.file}`);
+        log.plain(JSON.stringify(saved.settings, null, 2));
+        if (saved.settings.direct && !defaultDeployEnvFile(root, project)) {
+            log.warn(`Direct deploys need ~/.foctl/secrets/${repo}/deploy.env (S3_BUCKET_ENDPOINT, S3_BUCKET_REGION, S3_BUCKET_KEY, S3_BUCKET_SECRET, S3_BUCKET_NAME, DIGITAL_OCEAN_TOKEN), owner-only`);
+        }
+    }
+
     // foctl buckets deploy [org app] --project <name> [--bucket name] [--configuration production] [--skip-build] [--prune] [--no-purge] [--cdn DO] [--yes]
     // foctl buckets deploy <project> --env <file> (or --direct with env vars): no org/app, straight to the bucket
     // builds a jeli.json project and uploads its output to the path its production assetURL/baseHref serves from
@@ -600,6 +680,11 @@ class Buckets {
         const configuration = flag('configuration', 'production');
         const target = projectTarget(jeliConfig, project, configuration);
         const root = path.dirname(configPath);
+        if (args.save) {
+            const settings = deploySettingsFromFlags(args);
+            if (Object.keys(settings).length) log.success(`Saved ${Object.keys(settings).join(', ')} for ${project} in ${saveDeployConfig(root, project, settings).file}`);
+            else log.warn('--save: no deploy flags to record');
+        }
         const deployConfig = loadDeployConfig(root, project);
         const opts = uploadOptions(deployConfig);
 
@@ -613,9 +698,15 @@ class Buckets {
         let s3 = null;
         let direct = null;
         let container;
-        // --env <file> (or --direct with environment variables) uploads straight to the bucket; otherwise via the app's storage
-        if (args.direct || envFileArg()) {
-            direct = loadDirectConfig();
+        // --env <file>, --direct, or "direct": true in fo.deploy.json upload straight to the bucket; otherwise via the app's storage.
+        // Without --env, a direct deploy reads ~/.foctl/secrets/<repo>/deploy[.<project>].env when it exists
+        if (args.direct || envFileArg() || deployConfig.direct) {
+            const file = envFileArg() || defaultDeployEnvFile(root, project);
+            direct = loadDirectConfig(file);
+            if (!direct.S3_BUCKET_KEY || !direct.S3_BUCKET_SECRET) {
+                const repo = path.basename(path.resolve(root));
+                throw new Error(`No bucket credentials for a direct deploy: pass --env <file>, set S3_BUCKET_KEY/S3_BUCKET_SECRET, or put them in ${utils.getConfigPath('secrets', repo, 'deploy.env')} (or deploy.${project}.env)`);
+            }
             container = flag('bucket', deployConfig.bucket || direct.S3_BUCKET_NAME);
             s3 = new S3Direct({
                 endpoint: direct.S3_BUCKET_ENDPOINT, region: direct.S3_BUCKET_REGION, key: direct.S3_BUCKET_KEY,
@@ -682,7 +773,7 @@ for (const name of ['connect', 'load', 'list', 'view', 'upload', 'deploy']) {
 
 // pure helpers for tests; an object (not a function), so the dispatcher never treats it as a command
 Object.defineProperty(Buckets, 'internals', {
-    value: { globToRegex, cacheControlFor, projectTarget, normalisePrefix, joinKey, parseCacheFlags, listOf, setExcludes, isExcluded, uploadOptions, loadDeployConfig }
+    value: { globToRegex, cacheControlFor, projectTarget, normalisePrefix, joinKey, parseCacheFlags, listOf, setExcludes, isExcluded, uploadOptions, loadDeployConfig, defaultDeployEnvFile, deploySettingsFromFlags, saveDeployConfig }
 });
 
 module.exports = Buckets;
