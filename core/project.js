@@ -4,6 +4,9 @@ const path = require('path');
 
 const FILE = 'fo.project.json';
 const SECRET_KEYS = /key|secret|token|password/i;
+// sites.<name> in fo.project.json answers the matching "foctl sites deploy" questions
+const SITE_KEYS = ['version', 'changeLog', 'dirPath', 'filePath', 'compress', 'cleanWorkSpace', 'useAsRoot'];
+const SITE_PATH_KEYS = ['dirPath', 'filePath'];
 
 // the nearest fo.project.json from dir upwards, or null
 const findRoot = (dir = process.cwd()) => {
@@ -27,6 +30,10 @@ const validate = config => {
     const bad = Object.keys(config || {}).concat(...Object.values((config && config.targets) || {}).map(t => Object.keys(t || {}))).filter(key => SECRET_KEYS.test(key));
     if (bad.length) throw new Error(`${FILE} is committed, so it can't hold ${bad.join(', ')} - use foctl vars or ~/.foctl/.env`);
     if (!config.organisation || !config.app) throw new Error(`${FILE} needs "organisation" and "app"`);
+    Object.entries(config.sites || {}).forEach(([name, site]) => {
+        const unknown = Object.keys(site || {}).filter(key => !SITE_KEYS.includes(key));
+        if (unknown.length) throw new Error(`${FILE}: sites.${name} can't have ${unknown.join(', ')} - use ${SITE_KEYS.join(', ')}`);
+    });
     Object.entries(config.targets || {}).forEach(([name, t]) => {
         ['apiHost', 'origin'].filter(key => t && t[key] && !/^https?:\/\/[^\s/]+/.test(t[key]))
             .forEach(key => { throw new Error(`${FILE}: targets.${name}.${key} must be an http(s):// address`); });
@@ -83,6 +90,24 @@ const selectedEnv = (config, argv = {}) => {
 
 const backendDir = config => path.join(config.root, config.backend || 'backend');
 
+// org/app for a command run inside a project when none was named: the --to target, else live
+const instanceFromProject = (config, argv = {}) => {
+    if (!config) return null;
+    const chosen = target(config, String(selectedTargetName(argv) || DEFAULT_TARGET));
+    return { organisation: chosen.organisation, appName: chosen.appName };
+};
+
+const siteNames = config => Object.keys((config && config.sites) || {});
+
+// a site's saved deploy answers, paths resolved from the project root
+const siteDeployDefaults = (config, name) => {
+    const site = ((config && config.sites) || {})[name];
+    if (!site) return {};
+    return Object.fromEntries(Object.entries(site)
+        .filter(([key, value]) => SITE_KEYS.includes(key) && value !== undefined && value !== null)
+        .map(([key, value]) => [key, SITE_PATH_KEYS.includes(key) ? path.resolve(config.root, String(value)) : value]));
+};
+
 // a deployment name (prod) -> its host, from the app's deployment list; null for one the platform itself serves
 const isHostName = value => /\./.test(String(value));
 const deploymentHost = (deployments, name) => {
@@ -94,4 +119,4 @@ const deploymentHost = (deployments, name) => {
     return host;
 };
 
-module.exports = { FILE, DEFAULT_TARGET, findRoot, read, write, validate, target, selectedTarget, selectedEnv, backendDir, isHostName, deploymentHost };
+module.exports = { FILE, DEFAULT_TARGET, SITE_KEYS, findRoot, read, write, validate, target, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const env = require('./core/env');
 const { orgAndAppQuest } = require('./core/prompt');
+const project = require('./core/project');
 const { color, log } = require('./core/ui');
 const commandName = env.args._[2];
 let otherArgs = env.args._.splice(3);
@@ -36,8 +37,17 @@ const main = async () => {
         let orgAndApp = null;
         if (cmd.withInstance) {
             if (!cmd.withInstance.skip.includes(methodName)) {
-                log.info('Select env instance');
-                orgAndApp = await orgAndAppQuest(cmd.withInstance.action[methodName], { organisation: otherArgs.shift(), appName: otherArgs.shift() });
+                let instance = { organisation: otherArgs.shift(), appName: otherArgs.shift() };
+                if (!instance.organisation && env.args.organisation === undefined) {
+                    const fromProject = project.instanceFromProject(project.read());
+                    if (fromProject) {
+                        // --appName still picks another app of the project's organisation
+                        instance = Object.assign(fromProject, env.args.appName !== undefined ? { appName: undefined } : {});
+                        log.info(`Using ${[instance.organisation, instance.appName].filter(Boolean).join('/')} from ${project.FILE}`);
+                    }
+                }
+                if (!instance.organisation) log.info('Select env instance');
+                orgAndApp = await orgAndAppQuest(cmd.withInstance.action[methodName], instance);
                 otherArgs.unshift(orgAndApp);
             }
         }

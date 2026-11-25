@@ -6,6 +6,7 @@ const foJson = utils.foJson.get();
 const { prompt } = require('../prompt');
 const { args } = require('../env');
 const { log } = require('../ui');
+const project = require('../project');
 
 const getSitesInfo = (orgAndApp, fallback = null, name) => {
     const siteObject = foJson[orgAndApp.organisation].apps[orgAndApp.appName].sites;
@@ -128,7 +129,14 @@ class Sites {
      * @returns
      */
     static async deploy(orgAndApp) {
+        const config = project.read();
+        if (config) project.validate(config);
+        const projectSites = project.siteNames(config);
+        if (args.name === undefined && projectSites.length === 1) args.name = projectSites[0];
         const name = await promptSiteName(orgAndApp);
+        // saved answers count as flags; flags passed on this run win
+        Object.entries(project.siteDeployDefaults(config, name))
+            .forEach(([key, value]) => { if (args[key] === undefined) args[key] = value; });
         const siteObject = getSitesInfo(orgAndApp, null, name);
         const answers = await uploadQuestions(siteObject.version);
         const handleResponse = res => {
