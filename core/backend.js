@@ -43,6 +43,18 @@ const FILE_DIRS = {
     [LAYOUT.workflows]: 'functions/workflows',
     [LAYOUT.templates]: 'templates'
 };
+// export archive entry ("directories/<platform path>") -> backend/ path, for the files pull takes from an export;
+// hooks come through the hooks API instead (it renames a staging copy's classes)
+const PULLED_FROM_EXPORT = [LAYOUT.controllers, LAYOUT.workflows, LAYOUT.templates];
+const exportEntryToBackend = name => {
+    const rel = String(name).replace(/^directories\/+/, '').replace(/^\/+/, '');
+    if (rel === String(name) || rel.split('/').some(part => !part || part === '.' || part === '..')) return null;
+    const folder = PULLED_FROM_EXPORT.find(f => rel.startsWith(`${FILE_DIRS[f]}/`));
+    if (!folder) return null;
+    const rest = rel.slice(FILE_DIRS[folder].length + 1);
+    return /(^|\/)\.DS_Store$/.test(rest) ? null : `${folder}/${rest}`;
+};
+
 const fileDirOf = rel => Object.keys(FILE_DIRS).find(prefix => rel.startsWith(`${prefix}/`)) || null;
 
 const readJsonDir = (dir, errors, label = path.basename(dir)) => {
@@ -197,7 +209,20 @@ const writeJson = (file, value) => {
 const refOf = registered => ({ tables: Object.keys(onlyTables(registered || {})).sort() });
 
 // server state -> backend/ (ref, tables, queries, hooks, routes); files for things the server doesn't have are left alone
-const write = (dir, { tables = {}, queries = {}, hooks = {}, routes = null, registered = null, settings = null, settingsTarget = null }) => {
+// the controller files routes.json names: routes with their own controller (not NO_CTRL, not a workflow)
+const routeControllers = routes => [...new Set(Object.values(routes || {})
+    .filter(config => config && config.controller && !config.NO_CTRL && !config.workflow).map(config => String(config.controller)))].sort();
+
+// a route method per controller: /functions/implementation requires one alongside ext (only other languages use it)
+const controllerMethods = routes => {
+    const out = {};
+    Object.entries(routes || {}).forEach(([key, config]) => {
+        if (config && config.controller && !out[config.controller]) out[config.controller] = key.split('/')[0];
+    });
+    return out;
+};
+
+const write = (dir, { tables = {}, queries = {}, hooks = {}, routes = null, registered = null, settings = null, settingsTarget = null, controllers = {} }) => {
     if (settings) {
         const shared = Object.fromEntries(Object.entries(settings).filter(([key]) => !TARGET_SETTINGS.includes(key)));
         const perTarget = Object.fromEntries(Object.entries(settings).filter(([key]) => TARGET_SETTINGS.includes(key)));
@@ -211,6 +236,12 @@ const write = (dir, { tables = {}, queries = {}, hooks = {}, routes = null, regi
     Object.entries(hooks).forEach(([name, code]) => {
         fs.mkdirSync(path.join(dir, LAYOUT.hooks), { recursive: true });
         fs.writeFileSync(path.join(dir, LAYOUT.hooks, `${safeName(name)}.hook.php`), code);
+    });
+    // a controller name may have folders (admin/Users); each segment is checked
+    Object.entries(controllers).forEach(([name, code]) => {
+        const file = path.join(dir, LAYOUT.controllers, ...String(name).split('/').map(safeName)) + '.php';
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, code);
     });
 };
 
@@ -519,6 +550,6 @@ const archiveDirectories = files => {
 };
 
 module.exports = {
-    covers, same, writeJson, STEP_TYPES, SYSTEM_HOOKS, LAYOUT, FILE_DIRS, refOf, read, write, cleanTable, fingerprint, diff, conflicts, pendingMigrations,
+    covers, same, writeJson, routeControllers, controllerMethods, exportEntryToBackend, PULLED_FROM_EXPORT, STEP_TYPES, SYSTEM_HOOKS, LAYOUT, FILE_DIRS, refOf, read, write, cleanTable, fingerprint, diff, conflicts, pendingMigrations,
     extendsError, check, archiveFiles, archiveDirectories, sameCode, safeName, renameHookClass, classPrefix, onlyTables, routeToApi, routeFromApi, normalizeRoute, devPlan, archiveSubset, lintPhp, phpAvailable, fileFingerprint, changedFiles, pack, SETTINGS_KEYS, DATABASE_SETTINGS, TARGET_SETTINGS, PRIVATE_SETTINGS, settingsFile, settingsFor, pickSettings, diffSettings, settingsPayload
 };

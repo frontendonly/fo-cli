@@ -43,6 +43,21 @@ const fetchRegistered = async app => {
 };
 
 // the app's configuration as the console reads it (no keys, no database tokens)
+// controller code by name; one the server has no file for is left out (and reported)
+const fetchControllers = async (app, names, onMissing = () => {}, methods = {}) => {
+    const out = {};
+    for (const name of names) {
+        try {
+            const response = unwrap(await httpClient('GET', '/functions/implementation', { CTRL_NAME: name, ext: 'php', method: methods[name] || 'get' }, app)) || {};
+            if (typeof response.content === 'string' && response.content.length) out[name] = response.content;
+            else onMissing(name);
+        } catch (e) {
+            onMissing(name, (e && e.message) || String(e));
+        }
+    }
+    return out;
+};
+
 const fetchConfig = async app => unwrap(await httpClient('GET', '/application/configuration', null, app)) || {};
 
 const pushSettings = async (app, payload) => httpClient('PUT', '/application/configuration', payload, app);
@@ -80,4 +95,4 @@ const pushQueries = async (app, localQueries, { prune = false, draft = false, st
     return { saved: Object.keys(localQueries).length, published: !draft, total: Object.keys(merged).length };
 };
 
-module.exports = { unwrap, fetchConfig, pushSettings, fetchRegistered, fetchTables, fetchQueryState, fetchVersions, fetchHooks, fetchRoutes, fetchState, pushQueries, pushRoutes };
+module.exports = { unwrap, fetchControllers, fetchConfig, pushSettings, fetchRegistered, fetchTables, fetchQueryState, fetchVersions, fetchHooks, fetchRoutes, fetchState, pushQueries, pushRoutes };

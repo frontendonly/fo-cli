@@ -340,7 +340,7 @@ ref doesn't list. Tables are registered by migrations; the engine's settings and
 
 ```
 foctl new shop --org Acme --staging shop-staging   # or add fo.project.json to an existing repo
-foctl backend pull                  # the live app -> backend/ (--from staging)
+foctl backend pull                  # the live app -> backend/ (--from staging): everything push sends, see below
 foctl backend check                 # local only: JSON, step types, query tables, extends loops, hook class names,
                                     # php -l when PHP is installed, job routes, no secrets in backend/
 foctl backend staging create        # replicate the live app, structure only (no rows, no variables)
@@ -382,6 +382,12 @@ Cron jobs, event topics, Kafka and email are sent last, in that order:
   each job's route and stops before any of these if one is missing.
 - **Order:** jobs, topics, Kafka connectors, Kafka subscriptions, Kafka limits, email.
 - **Only changes are sent:** each changed item is one request; `--prune` also removes those only on the server.
+
+`pull` writes everything `push` sends:
+- **Through the API:** tables, migrations, queries, hooks, routes, settings, and the cron jobs, topics, Kafka and email that are set up. Pull prints a scheduler line saying how many app jobs it pulled and how many platform jobs it left out.
+- **Through one structure-only export** (no rows, variables or configuration): controllers, workflows and templates, as the server stores them.
+- **Without export rights:** the export needs an admin. Without it, controllers are fetched one by one and workflows and templates aren't pulled; pull says so.
+- **Snapshot:** what pull wrote is recorded as matching the server. Local files it didn't touch keep their last-push state, so unpushed edits are still sent.
 
 `tables/` is never pushed: a difference between it and the server is reported - write a migration for it. A target
 whose platform predates backend imports is detected (it ignores queries, routes and the schema target) and the push

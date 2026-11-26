@@ -46,6 +46,23 @@ const appFor = async (config, name) => {
     return resolvedHosts[key] ? Object.assign(app, { env: resolvedHosts[key] }) : app;
 };
 
+// controllers, workflows and templates as the server has them: one structure-only export (no rows, variables or config)
+const PULL_EXPORT = { database: { format: 'json', type: -1 }, includes: { dir: true, var: false, config: false, sites: false }, ignore: ['files', 'schema', 'sessions', 'www'] };
+const exportedFiles = async app => {
+    const zipPath = Transfer.tempZip('pull.zip');
+    try {
+        await Transfer.exportApp(app, PULL_EXPORT, zipPath);
+        const files = {};
+        require('../unzip').readZip(fs.readFileSync(zipPath)).forEach(entry => {
+            const rel = backend.exportEntryToBackend(entry.name);
+            if (rel) files[rel] = entry.data;
+        });
+        return files;
+    } finally {
+        fs.rmSync(path.dirname(zipPath), { recursive: true, force: true });
+    }
+};
+
 const loadProject = () => {
     const config = project.read();
     if (!config) throw new Error(`No ${project.FILE} here or above - run "foctl new <app> --org <org>" or create one`);
@@ -372,16 +389,48 @@ class Backend {
         const state = await fetchAsLive(config, app);
         const dir = project.backendDir(config);
         backend.write(dir, Object.assign({}, state, { settings: backend.pickSettings(state.config), settingsTarget: args.from || 'live' }));
+
+        // controllers, workflows and templates come from an export; without one (it needs an admin), controllers one by one
+        let files = null;
+        try {
+            files = await exportedFiles(app);
+        } catch (e) {
+            log.warn(`Could not export ${label(app)} (${e.message || e}): workflows and templates not pulled, controllers fetched one by one`);
+        }
+        if (files) {
+            Object.entries(files).forEach(([rel, data]) => {
+                fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+                fs.writeFileSync(path.join(dir, rel), data);
+            });
+        } else {
+            const missing = [];
+            const controllers = await backendApi.fetchControllers(app, backend.routeControllers(state.routes),
+                (name, why) => missing.push(why ? `${name} (${why})` : name), backend.controllerMethods(state.routes));
+            backend.write(dir, { controllers });
+            if (missing.length) log.warn(`Controllers routes.json names but ${label(app)} has no file for: ${missing.join(', ')}`);
+        }
+        const pulledFiles = Object.keys(backend.fileFingerprint(dir)).filter(rel => files ? rel in files : rel.startsWith(`${backend.LAYOUT.controllers}/`));
+        const countIn = folder => pulledFiles.filter(rel => rel.startsWith(`${folder}/`)).length;
         // a part goes in backend/ when backend/ already manages it or the server has something for it
         const managed = Object.keys(services.read(dir).parts);
         const fetched = await servicesApi.fetchServices(app, services.PARTS.map(part => part.key));
         const keep = Object.fromEntries(Object.entries(fetched.server).filter(([key, value]) => services.PARTS.some(p => p.key === key)
             && (managed.includes(key) || services.hasContent(key, value))));
         services.write(dir, keep, args.from || 'live');
-        saveSnapshot(app, state, null, fetched.server);
+        // only the files just written match the server; others keep their last-push state
+        const written = Object.fromEntries(Object.entries(backend.fileFingerprint(dir))
+            .filter(([rel]) => rel.startsWith(`${backend.LAYOUT.hooks}/`) || pulledFiles.includes(rel)));
+        saveSnapshot(app, state, Object.assign({}, (readSnapshot(app) || {}).files || {}, written), fetched.server);
         if (Object.keys(keep).length) log.info(`Also pulled: ${Object.keys(keep).join(', ')}`);
+        // schedulers always get a line: the platform's own jobs are left out on purpose
+        if (fetched.unavailable.jobs) log.warn(`Scheduler not pulled: ${fetched.unavailable.jobs}`);
+        else {
+            const all = ((fetched.raw.jobs || {}).jobs || []);
+            const own = Object.keys(fetched.server.jobs || {}).length;
+            log.info(`Scheduler: ${own} app job(s) pulled${all.length > own ? `, ${all.length - own} platform job(s) left out (they belong to the platform)` : ''}`);
+        }
         Object.entries(fetched.unavailable).filter(([key]) => managed.includes(key)).forEach(([key, message]) => log.warn(`${key} not pulled: ${message}`));
-        log.success(`Pulled ${label(app)}: ${Object.keys(state.tables).length} tables, ${Object.keys(state.queries).length} queries, ${Object.keys(state.hooks).length} hooks, ${Object.keys(state.routes).length} routes`);
+        log.success(`Pulled ${label(app)}: ${Object.keys(state.tables).length} tables, ${Object.keys(state.queries).length} queries, ${Object.keys(state.hooks).length} hooks, ${Object.keys(state.routes).length} routes, ${countIn(backend.LAYOUT.controllers)} controllers${files ? `, ${countIn(backend.LAYOUT.workflows)} workflow files, ${countIn(backend.LAYOUT.templates)} templates` : ''}`);
         if (state.queryState.draft) log.warn('The server has unpublished query changes; they were pulled as they are');
     }
 

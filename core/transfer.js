@@ -19,7 +19,10 @@ const unwrap = response => (response && response.result !== undefined ? response
 const exportApp = async (orgAndApp, options, filePath) => {
     const response = unwrap(await httpClient('POST', '/application/export', options, orgAndApp));
     if (!response || !response.link) throw new Error('The server did not return an export link');
-    const download = await axios.get(response.link, { responseType: 'arraybuffer' });
+    // the archive is on the server that built it, whatever host its link names (a local server can name production's)
+    const at = String(response.link).indexOf('/application/export/download/');
+    const url = at < 0 ? response.link : require('./http.request').httpRequestObject('GET', String(response.link).slice(at), null, orgAndApp).url;
+    const download = await axios.get(url, { responseType: 'arraybuffer' });
     fs.writeFileSync(filePath, Buffer.from(download.data));
     return filePath;
 };
@@ -195,4 +198,4 @@ class Transfer {
     }
 }
 
-module.exports = Object.assign(Transfer, { missingApis, writeArchive, planWorkspacePromote, importApp, tempZip });
+module.exports = Object.assign(Transfer, { missingApis, writeArchive, planWorkspacePromote, importApp, exportApp, tempZip });

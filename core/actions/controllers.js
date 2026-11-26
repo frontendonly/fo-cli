@@ -11,7 +11,7 @@ const getAppApis = orgAndApp => {
 const pushController = async (orgAndApp, apiName) => {
     const code = utils.readFile(utils.getPath(utils.appFilePath(orgAndApp, 'functions/controller', apiName, '.php')));
     if (code != null) {
-        const response = await httpClient('PUT', '/functions/implementation', { CTRL_NAME: utils.safeSegment(apiName), ext: 'php', code }, orgAndApp)
+        const response = await httpClient('PUT', '/functions/implementation', { CTRL_NAME: utils.safeSegment(apiName), ext: 'php', method: 'post', code }, orgAndApp)
             .catch(log.fail);
         if (response) {
             log.success(`Controller ${apiName} saved`);
@@ -40,7 +40,7 @@ class Controllers {
         for (const api of apis) {
             try {
                 const localPath = utils.appFilePath(orgAndApp, 'functions/controller', api, '.php');
-                const { content } = await httpClient('GET', '/functions/implementation', { CTRL_NAME: utils.safeSegment(api), ext: 'php' }, orgAndApp);
+                const { content } = await httpClient('GET', '/functions/implementation', { CTRL_NAME: utils.safeSegment(api), ext: 'php', method: 'get' }, orgAndApp);
                 if (content) {
                     log.success(`Contents loaded for ${api} controller`);
                     utils.writeFile(localPath, content);

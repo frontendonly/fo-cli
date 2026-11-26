@@ -374,3 +374,61 @@ test('a target\'s deployment can be a name, resolved to its host from the app\'s
     assert.doesNotThrow(() => project.write(tmp(), { organisation: 'Acme', app: 'shop', targets: { live: { deployment: 'prod' } } }));
     assert.throws(() => project.write(tmp(), { organisation: 'Acme', app: 'shop', targets: { live: { deployment: 'prod env' } } }), /deployment name/);
 });
+
+test('pull saves the controllers routes.json names, skipping NO_CTRL and workflow routes', async () => {
+    const routes = {
+        'get/editor/images': { controller: 'EditorImages', NO_CTRL: false },
+        'post/database/query': { controller: 'DatabaseQuery', NO_CTRL: true },
+        'post/flow': { workflow: { id: 'x' }, controller: 'Flow' },
+        'get/admin/users': { controller: 'admin/Users' },
+        'get/images/again': { controller: 'EditorImages' }
+    };
+    assert.deepStrictEqual(backend.routeControllers(routes), ['EditorImages', 'admin/Users']);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-ctrl-'));
+    backend.write(dir, { controllers: { EditorImages: '<?php // images', 'admin/Users': '<?php // users' } });
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'api/controllers/EditorImages.php'), 'utf8'), '<?php // images');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'api/controllers/admin/Users.php'), 'utf8'), '<?php // users');
+    assert.throws(() => backend.write(dir, { controllers: { '../escape': 'x' } }), /unsafe name/);
+
+    const httpPath = require.resolve('../core/http');
+    require.cache[httpPath] = { id: httpPath, filename: httpPath, loaded: true, exports: async (method, url, body) => {
+        if (body.CTRL_NAME === 'Gone') return { result: {} };
+        if (body.CTRL_NAME === 'Broken') throw { message: 'not found' };
+        return { result: { content: `<?php // ${body.CTRL_NAME}` } };
+    } };
+    delete require.cache[require.resolve('../core/backend-api')];
+    const missing = [];
+    const code = await require('../core/backend-api').fetchControllers({}, ['A', 'Gone', 'Broken'], (name, why) => missing.push(why ? `${name}: ${why}` : name));
+    assert.deepStrictEqual(code, { A: '<?php // A' });
+    assert.deepStrictEqual(missing, ['Gone', 'Broken: not found']);
+    delete require.cache[httpPath];
+    delete require.cache[require.resolve('../core/backend-api')];
+});
+
+test('an export archive is read and only controllers, workflows and templates map into backend/', async () => {
+    const archiver = require('archiver');
+    const zipPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-unzip-')), 'export.zip');
+    await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(zipPath);
+        const archive = archiver('zip');
+        out.on('close', resolve);
+        archive.on('error', reject);
+        archive.pipe(out);
+        archive.append('<?php // message', { name: 'directories//functions/controller/Message.php' });
+        archive.append('{"jobs":[]}', { name: 'directories/functions/workflows/definitions/order.json', store: true });
+        archive.append('<h1>hi</h1>', { name: 'directories/templates/emails/welcome.html' });
+        archive.append('<?php // hook', { name: 'directories/functions/hooks/users.hook.php' });
+        archive.append('{}', { name: 'meta.json' });
+        archive.finalize();
+    });
+    const entries = require('../core/unzip').readZip(fs.readFileSync(zipPath));
+    assert.strictEqual(entries.find(e => e.name.endsWith('Message.php')).data.toString(), '<?php // message');
+    const mapped = Object.fromEntries(entries.map(e => [backend.exportEntryToBackend(e.name), e.data.toString()]).filter(([rel]) => rel));
+    assert.deepStrictEqual(mapped, {
+        'api/controllers/Message.php': '<?php // message',
+        'workflows/definitions/order.json': '{"jobs":[]}',
+        'templates/emails/welcome.html': '<h1>hi</h1>'
+    });
+    assert.throws(() => require('../core/unzip').readZip(Buffer.from('not a zip')), /Not a zip/);
+});
