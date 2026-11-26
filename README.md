@@ -215,7 +215,7 @@ dependencies), uploads straight to the S3-compatible bucket, then purges the Dig
 Use it for apps you can't reach through the API, such as the core app's frontend.
 
 ```
-npm run foctl -- buckets deploy frontend-only --env ~/.foctl/secrets/jeli.frontendonly/deploy.env --yes
+foctl buckets deploy frontend-only --env ~/.foctl/secrets/jeli.frontendonly/deploy.env --yes
 ```
 
 (`--env-file` works too.) Through `npm run`, keep the `--` so npm passes the flags on.
@@ -309,7 +309,29 @@ with its code, and be tried on a staging copy of the app before going live. No l
     app/
       settings.json        app settings for every target
       settings.<target>.json  per-environment values (whitelistedDomains, denyList, binPaths)
+    scheduler/jobs.json    the app's cron jobs: { "<name>": { period, svc, maxTimeout, description, enabled } }
+    events/topics.json     topics the app owns: { "<name>": { acl, mode } }; members go in topics.<target>.json
+    kafka/                 connectors.json, subscriptions.json ("<connector>/<topic>"), config.json (limits)
+    email/                 config.json (provider), routing.json (inbound forwarding)
 ```
+
+The `scheduler/`, `events/`, `kafka/` and `email/` files are optional: a part with no file is left alone on the
+server.
+- **Jobs:** only the app's own cron jobs (`svc` routes starting with `cron`). The platform's built-in jobs stay with
+  the platform.
+  - A job's `svc` must be a key in `api/routes.json` (e.g. `"cron/picks/daily"`): `check` refuses a job without one.
+  - Push confirms the target has the route (after its routes are published) before creating jobs.
+  - A job must not run against a route that isn't there.
+- **Topics:** owned by the app (`app:<name>`), not the person who pushed, so any admin can push changes. Hooks publish
+  to them with `$this->publishTopic($name, $data)`.
+- **Per-environment values** (brokers, SMTP host, routing domain, topic members) go in `<file>.<target>.json`, like
+  settings.
+- **Secrets** (Kafka passwords and certificates, webhook header values, email passwords and API keys) never go in
+  `backend/`:
+  - `check` refuses them.
+  - push reads them from `~/.foctl/secrets/<repo>/backend.<target>.env`, as `KAFKA_<CONNECTOR>_SASLPASSWORD`,
+    `KAFKA_SUB_<CONNECTOR>_<TOPIC>_HEADER_<NAME>` or `EMAIL_PASSWORD`.
+  - It stops and names any that a new item needs. A stored secret is kept when the file doesn't set it.
 
 `foctl new`, `backend pull` and every push use this layout (`LAYOUT` in `core/backend.js`). `database/ref.json` is the
 database's table registry (its resource manifest without the server's sync bookkeeping): `check` warns about a

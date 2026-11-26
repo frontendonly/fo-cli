@@ -540,6 +540,6 @@ const archiveDirectories = files => {
 };
 
 module.exports = {
-    STEP_TYPES, SYSTEM_HOOKS, LAYOUT, FILE_DIRS, refOf, read, write, cleanTable, fingerprint, diff, conflicts, pendingMigrations,
+    covers, same, writeJson, STEP_TYPES, SYSTEM_HOOKS, LAYOUT, FILE_DIRS, refOf, read, write, cleanTable, fingerprint, diff, conflicts, pendingMigrations,
     extendsError, check, archiveFiles, archiveDirectories, sameCode, safeName, renameHookClass, classPrefix, onlyTables, routeToApi, routeFromApi, normalizeRoute, devPlan, archiveSubset, lintPhp, phpAvailable, fileFingerprint, changedFiles, pack, SETTINGS_KEYS, DATABASE_SETTINGS, TARGET_SETTINGS, PRIVATE_SETTINGS, settingsFile, settingsFor, pickSettings, diffSettings, settingsPayload
 };
