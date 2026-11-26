@@ -54,7 +54,7 @@ foctl <command> <method> [...args]
 | `deployments` | `list` / `update` | An app's deployments; `update` pulls the latest platform code onto one and restarts it (Update Code) |
 | `doctor` | | Checks Node, API host and reachability, session, file permissions, git-ignore, the data folder, jeli.json / fo.deploy.json; exits 1 if something is broken |
 | `new` | `<app> --org <org>` | Starts a project: `fo.project.json` and a `backend/` with a worked example (`--empty` for none, `--create` also creates the app) - see below |
-| `backend` | `pull` / `check` / `diff` / `pack` / `push` / `dev` / `staging create` | The app's tables, migrations, stored queries and hooks kept in the repo's `backend/` - see below |
+| `backend` | `pull` / `check` / `diff` / `pack` / `push` / `dev` / `staging create` | The app's tables, migrations, stored queries, hooks, routes, settings, cron jobs, event topics, Kafka and email kept in the repo's `backend/` - see below |
 | `migrate` | | Moves a repo's old `.focli/` folder into `~/.foctl` (`--dry-run`, `--keep`); see [Local data files](#local-data-files) |
 | `login` / `details` | | Sign in (see below) / show the environment and the signed-in user |
 | `auth` | `set` / `show` / `rm` | The sign-in credentials files (`~/.foctl/auth[.<env>].env`), see [Signing in](#signing-in) |
@@ -341,8 +341,8 @@ ref doesn't list. Tables are registered by migrations; the engine's settings and
 ```
 foctl new shop --org Acme --staging shop-staging   # or add fo.project.json to an existing repo
 foctl backend pull                  # the live app -> backend/ (--from staging)
-foctl backend check                 # local only: JSON, step types, full column lists on create, query tables,
-                                    # extends loops, hook class names, php -l when PHP is installed
+foctl backend check                 # local only: JSON, step types, query tables, extends loops, hook class names,
+                                    # php -l when PHP is installed, job routes, no secrets in backend/
 foctl backend staging create        # replicate the live app, structure only (no rows, no variables)
 foctl backend diff --to staging     # what a push would change
 foctl backend push --to staging     # try it: point a local build at the staging app, run your tests
@@ -373,6 +373,15 @@ token times, `maximumTokenPerUser`, `maximumLoginAttempt`, `maximumAccountLockTi
 `policies`, `authentication`, `whitelistedDomains`, `denyList`, `binPaths`, `database.storedQueriesOnly` /
 `connectionPool`. `check` refuses the app's own keys (`api_key`, `api_secret`, `nonce`, ...) and any other key.
 `pull` writes the target's settings, its per-environment ones into `settings.<target>.json`.
+
+The platform keeps `services` as they are while the app's plan is unpaid, and still answers the save with success.
+So push reads the settings back and warns about any section left unchanged, instead of reporting it saved.
+
+Cron jobs, event topics, Kafka and email are sent last, in that order:
+- **Routes first:** a job's route has to be published before the job is created, so push confirms the target has
+  each job's route and stops before any of these if one is missing.
+- **Order:** jobs, topics, Kafka connectors, Kafka subscriptions, Kafka limits, email.
+- **Only changes are sent:** each changed item is one request; `--prune` also removes those only on the server.
 
 `tables/` is never pushed: a difference between it and the server is reported - write a migration for it. A target
 whose platform predates backend imports is detected (it ignores queries, routes and the schema target) and the push
@@ -405,8 +414,9 @@ A project without `targets` keeps working: `live` is the app and `staging` the `
 
 `foctl backend dev` watches `backend/` and pushes each saved change to `local` (`--to` another target with `--force`):
 hook, controller, workflow and template files are uploaded on their own, a new migration is applied, queries and routes
-are saved and published, and a change in `tables/` is only reported (run `push` to turn it into a migration). It
-checks first and skips a save with errors. Hooks load on an API server restart: give the target a `restart` command and
+are saved and published, a change in `scheduler/`, `events/`, `kafka/` or `email/` is pushed (skipped with a warning
+when a secret or a job's route is missing), and a change in `tables/` is only reported (run `push` to turn it into a
+migration). It checks first and skips a save with errors. Hooks load on an API server restart: give the target a `restart` command and
 dev runs it after hook changes. It starts with a full push (`--no-initial` to skip).
 
 `backend/` holds the live app's hook class names; a staging copy's hooks are renamed by the platform when they load,
@@ -423,7 +433,7 @@ Machine-wide, owner-only (`~/.foctl`, created `700`):
 | `~/.foctl/session` | Bearer/refresh tokens per environment. Log in once with `foctl login`; every project's `assumeRole` calls reuse it |
 | `~/.foctl/<env>/fo.json` | Mirror of your orgs → apps → sites/APIs/db/buckets, per environment |
 | `~/.foctl/<env>/<org>/<app>/` | `snapshot.json` (what `backend pull` saw), `vars.env`, downloaded controllers/hooks, CMS mirror |
-| `~/.foctl/secrets/<repo>/` | Per-repo credentials: `deploy.env` / `deploy.<project>.env` for direct deploys (where `foctl migrate` puts a repo's old ones) |
+| `~/.foctl/secrets/<repo>/` | Per-repo credentials: `deploy.env` / `deploy.<project>.env` for direct deploys (where `foctl migrate` puts a repo's old ones), `backend.<target>.env` for Kafka and email secrets that `backend push` sends |
 
 In each repo, only committed, secret-free files: `fo.project.json` (targets), `backend/`, `fo.deploy.json`.
 
@@ -442,7 +452,8 @@ Runs `node:test` (no extra dependencies): request signing against the AWS SigV4 
 patterns, cache rules, deploy config (`buckets init`, `--save`, the default `deploy.env` lookup), path safety,
 env-file parsing, the dispatcher, non-interactive prompts, sign-in (2FA, auth-file lookup), `vars` secret handling,
 the `serve` hardening, export options, the schema diff, the promote archive, and `backend` (project targets and their
-addresses, pull/check/diff, conflict detection, hook class names, routes, dev mode, `foctl new`, `migrate`). Tests run
+addresses, pull/check/diff, conflict detection, hook class names, routes, dev mode, `foctl new`, `migrate`), and the
+backend's jobs, topics, Kafka and email (mapping, per-target files, secrets, job routes, push order). Tests run
 with their own temporary home folder where they touch `~/.foctl`.
 `test/routes.test.js` checks every API call against the platform's published route list
 (`https://docs.frontendonly.com/apis/spec.json`, or `FOCTL_DOCS_URL`); it's skipped when the list can't be fetched.
