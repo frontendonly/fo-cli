@@ -344,35 +344,14 @@ const check = (dir, { organisation, app } = {}, { php = phpAvailable() } = {}) =
         }
     }
 
-    // columns a migration adds, so an older create isn't blamed for columns a later version brought in
-    const addedLater = (table, version) => Object.entries(local.migrations)
-        .filter(([v]) => promote.compareVersions(v, version) > 0)
-        .flatMap(([, steps]) => (Array.isArray(steps) ? steps : []).flatMap(step => {
-            const config = (step && step.config) || {};
-            if (step.type === 'alter' && config.name === table) return (config.columns || []).map(c => c.name);
-            if (step.type === 'create' && (config.schema || {}).TBL_NAME === table && Array.isArray(config.schema.columns)) return Object.keys(config.schema.columns[0] || {});
-            return [];
-        }));
-
     Object.entries(local.migrations).forEach(([version, steps]) => {
         const where = `${LAYOUT.migrations}/${version}.json`;
         if (!Array.isArray(steps)) return errors.push(`${where}: must be a list of steps`);
         steps.forEach((step, i) => {
             if (!step || !STEP_TYPES.includes(step.type)) return errors.push(`${where} step ${i + 1}: type must be one of ${STEP_TYPES.join(', ')}`);
             const config = step.config || {};
-            if (step.type === 'create') {
-                const schema = config.schema || {};
-                if (!schema.TBL_NAME) errors.push(`${where} step ${i + 1}: create needs config.schema.TBL_NAME`);
-                const known = local.tables[schema.TBL_NAME];
-                const knownColumns = known && Array.isArray(known.columns) ? Object.keys(known.columns[0] || {}) : [];
-                const given = Array.isArray(schema.columns) ? Object.keys(schema.columns[0] || {}) : null;
-                // create replaces top-level keys whole: a partial column list drops the others
-                if (given && knownColumns.length) {
-                    const later = addedLater(schema.TBL_NAME, version);
-                    const missing = knownColumns.filter(column => !given.includes(column) && !later.includes(column));
-                    if (missing.length) warnings.push(`${where} step ${i + 1}: create ${schema.TBL_NAME} lists columns without ${missing.join(', ')} - they would be dropped; prefer an alter step`);
-                }
-            }
+            // on an existing table a migration's create adds/updates the columns it lists and keeps the others
+            if (step.type === 'create' && !(config.schema || {}).TBL_NAME) errors.push(`${where} step ${i + 1}: create needs config.schema.TBL_NAME`);
             if (step.type === 'alter' && (!config.name || !Array.isArray(config.columns))) errors.push(`${where} step ${i + 1}: alter needs config.name and config.columns`);
         });
     });

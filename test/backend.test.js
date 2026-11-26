@@ -98,7 +98,7 @@ test('check finds bad tables, migrations, queries and hooks without a server', (
     has(errors, /step 3: alter needs/);
     has(errors, /extends loop/);
     has(errors, /notes\.hook\.php: the class must be named Acme_shop_notes/);
-    has(warnings, /create notes lists columns without title, body/);
+    assert.ok(!warnings.some(w => /lists columns without/.test(w)), 'a partial column list in a create is fine: the engine keeps the others');
     has(warnings, /table nowhere isn't in database\/tables/);
     has(warnings, /ghost\.hook\.php: no table ghost/);
 });

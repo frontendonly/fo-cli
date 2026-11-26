@@ -128,6 +128,18 @@ const printChanges = (app, changes) => {
     if (changes.tables.destructive.length) log.warn(`Columns on the server but not in ${backend.LAYOUT.tables}/: ${changes.tables.destructive.join(', ')} (kept - write a migration to drop them)`);
 };
 
+// the platform answers a settings save with success even for sections it kept as they were (services on an unpaid
+// plan, see ConfigUtils::updateAppConfiguration), so what was saved is read back; returns the sections left unchanged
+const reportSettings = (app, sent, stillDifferent) => {
+    const kept = sent.filter(key => stillDifferent.includes(key));
+    const saved = sent.filter(key => !kept.includes(key));
+    if (saved.length) log.success(`Settings saved: ${saved.join(', ')}`);
+    if (kept.length) {
+        log.warn(`${label(app)} kept ${kept.join(', ')} as they were${kept.includes('services') ? ' - services only change while the app\'s plan is paid' : ''}`);
+    }
+    return kept;
+};
+
 // tables/ differences are reported, not pushed: migrations are the only thing that changes the schema
 const hasChanges = (changes, opts = {}) => changes.pending.length || changes.queries.added.length || changes.queries.changed.length
     || changes.hooks.added.length || changes.hooks.changed.length || changes.routes.added.length || changes.routes.changed.length
@@ -223,7 +235,7 @@ const pushTarget = async (config, name, opts = {}) => {
     }
     if (changes.settings.payload) {
         await backendApi.pushSettings(app, changes.settings.payload);
-        log.success(`Settings saved: ${changes.settings.keys.join(', ')}`);
+        reportSettings(app, changes.settings.keys, backend.diffSettings(backend.settingsFor(local, name), await backendApi.fetchConfig(app)));
     }
     let servicesAfter = null;
     if (servicesPlan && servicesPlan.requests.some(r => r.path === '/v2/schedulers' && r.method === 'PUT')) {
@@ -312,7 +324,8 @@ const devPush = async (config, app, dir, rels) => {
         const keys = backend.diffSettings(wanted, serverConfig);
         if (keys.length) {
             await backendApi.pushSettings(app, backend.settingsPayload(keys, wanted, serverConfig));
-            done.push(`settings (${keys.join(', ')})`);
+            const kept = reportSettings(app, keys, backend.diffSettings(wanted, await backendApi.fetchConfig(app)));
+            if (kept.length < keys.length) done.push(`settings (${keys.filter(key => !kept.includes(key)).join(', ')})`);
         }
     }
     if (plan.services) {
