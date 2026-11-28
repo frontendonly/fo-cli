@@ -128,11 +128,25 @@ class Authenticator {
         }
     }
 
+    // an assumed-role token carries its own expiry (ms in expires_at, or seconds in exp); one that is past it, or about to be, is
+    // refetched from the session, which connect() has already refreshed through the refresh token
+    static isTokenExpired(token, marginMs = 60000){
+        const parts = String(token || '').split('.');
+        if (parts.length !== 3) return false;
+        try {
+            const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+            const expiresAt = payload.expires_at ? Number(payload.expires_at) : (payload.exp ? Number(payload.exp) * 1000 : null);
+            return !!expiresAt && expiresAt - marginMs <= Date.now();
+        } catch (e) {
+            return false;
+        }
+    }
+
     static assumeRole(appInfo, force){
         return new Promise((resolve, reject) => {
             if (appInfo.organisation && appInfo.appName){
                 const assumedToken = session.getAssumedRoleToken(appInfo);
-                if (assumedToken && !force) return resolve(assumedToken);
+                if (assumedToken && !force && !Authenticator.isTokenExpired(assumedToken)) return resolve(assumedToken);
 
                 log.step(`Assuming role for ${appInfo.organisation}:${appInfo.appName}`);
                 const httpRequest = httpRequestClient.httpRequestObject('POST', '/oauth/assume/role', appInfo, null, true);

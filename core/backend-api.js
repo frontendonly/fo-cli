@@ -39,7 +39,8 @@ const fetchRoutes = async app => {
 // the tables the database registers (its resource manifest; sync bookkeeping only per table)
 const fetchRegistered = async app => {
     const response = unwrap(await httpClient('GET', '/database/resource', null, app)) || {};
-    return ((response.resource || response).resourceManager) || {};
+    const registered = ((response.resource || response).resourceManager) || {};
+    return Object.fromEntries(Object.entries(registered).filter(([name]) => !backend.isPlatformTable(name)));
 };
 
 // the app's configuration as the console reads it (no keys, no database tokens)

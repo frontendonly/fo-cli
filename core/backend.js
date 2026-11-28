@@ -8,6 +8,8 @@ const promote = require('./promote');
 const STEP_TYPES = ['create', 'drop', 'rename', 'truncate', 'clone', 'rebuildIndex', 'alter', 'backfill'];
 const VERSION_FILE = /^(\d+\.\d+\.\d+)\.json$/;
 const SYSTEM_HOOKS = ['app', 'users'];
+// platform collections (e.g. __app__/users) belong to the platform: not a table, ref or hook of the app
+const isPlatformTable = name => String(name).startsWith('__app__/');
 // server bookkeeping that differs per app and per write; never part of a table's definition
 const VOLATILE_TABLE_KEYS = ['_hash', '_previousHash', '_records', 'lastModified', 'lastSyncedDate', 'created', 'lastInsertId',
     'action', 'proc', 'DB_NAME', 'data'];
@@ -70,15 +72,40 @@ const readJsonDir = (dir, errors, label = path.basename(dir)) => {
     return out;
 };
 
+// tables may sit in folders: a namespaced table such as "__app__/users" is database/tables/__app__/users.json
+const readTables = (dir, errors, prefix = '') => {
+    const out = {};
+    if (!fs.existsSync(dir)) return out;
+    fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).forEach(entry => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return Object.assign(out, readTables(full, errors, `${prefix}${entry.name}/`));
+        if (!entry.name.endsWith('.json')) return;
+        const name = `${prefix}${entry.name.slice(0, -5)}`;
+        try {
+            out[name] = JSON.parse(fs.readFileSync(full, 'utf-8'));
+        } catch (e) {
+            errors.push(`${LAYOUT.tables}/${name}.json: not valid JSON (${e.message})`);
+        }
+    });
+    return out;
+};
+
+// hooks follow the same folder rule as tables: "__app__/users" is database/hooks/__app__/users.hook.php
+const readHooks = (dir, prefix = '') => {
+    const out = {};
+    if (!fs.existsSync(dir)) return out;
+    fs.readdirSync(dir, { withFileTypes: true }).forEach(entry => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return Object.assign(out, readHooks(full, `${prefix}${entry.name}/`));
+        if (entry.name.endsWith('.hook.php')) out[`${prefix}${entry.name.slice(0, -'.hook.php'.length)}`] = fs.readFileSync(full, 'utf-8');
+    });
+    return out;
+};
+
 const read = dir => {
     const errors = [];
     const hooksDir = path.join(dir, LAYOUT.hooks);
-    const hooks = {};
-    if (fs.existsSync(hooksDir)) {
-        fs.readdirSync(hooksDir).filter(name => name.endsWith('.hook.php')).forEach(name => {
-            hooks[name.slice(0, -'.hook.php'.length)] = fs.readFileSync(path.join(hooksDir, name), 'utf-8');
-        });
-    }
+    const hooks = readHooks(hooksDir);
     const migrationsDir = path.join(dir, LAYOUT.migrations);
     const migrations = {};
     if (fs.existsSync(migrationsDir)) {
@@ -108,7 +135,7 @@ const read = dir => {
         settingsTargets,
         ref: readJson(LAYOUT.ref, null),
         routes: readJson(LAYOUT.routes, {}),
-        tables: readJsonDir(path.join(dir, LAYOUT.tables), errors, LAYOUT.tables),
+        tables: readTables(path.join(dir, LAYOUT.tables), errors),
         queries: readJsonDir(path.join(dir, LAYOUT.queries), errors, LAYOUT.queries),
         migrations,
         hooks,
@@ -191,7 +218,7 @@ const settingsPayload = (keys, local, serverConfig) => Object.fromEntries(keys.m
     key === 'database' ? Object.assign({}, (serverConfig || {}).database || {}, local.database) : local[key]]));
 
 // entries named ".something" (e.g. ".collections/.default") are the platform's own, not tables
-const onlyTables = tables => Object.fromEntries(Object.entries(tables || {}).filter(([name]) => !name.startsWith('.')));
+const onlyTables = tables => Object.fromEntries(Object.entries(tables || {}).filter(([name]) => !name.startsWith('.') && !isPlatformTable(name)));
 
 const cleanTable = table => {
     const copy = JSON.parse(JSON.stringify(table || {}));
@@ -231,11 +258,16 @@ const write = (dir, { tables = {}, queries = {}, hooks = {}, routes = null, regi
     }
     if (registered) writeJson(path.join(dir, LAYOUT.ref), refOf(registered));
     if (routes) writeJson(path.join(dir, LAYOUT.routes), Object.fromEntries(Object.keys(routes).sort().map(key => [key, routes[key]])));
-    Object.entries(onlyTables(tables)).forEach(([name, table]) => writeJson(path.join(dir, LAYOUT.tables, `${safeName(name)}.json`), cleanTable(table)));
+    Object.entries(onlyTables(tables)).forEach(([name, table]) => {
+        const file = path.join(dir, LAYOUT.tables, ...String(name).split('/').map(safeName)) + '.json';
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        writeJson(file, cleanTable(table));
+    });
     Object.entries(queries).forEach(([id, query]) => writeJson(path.join(dir, LAYOUT.queries, `${safeName(id)}.json`), query));
     Object.entries(hooks).forEach(([name, code]) => {
-        fs.mkdirSync(path.join(dir, LAYOUT.hooks), { recursive: true });
-        fs.writeFileSync(path.join(dir, LAYOUT.hooks, `${safeName(name)}.hook.php`), code);
+        const file = path.join(dir, LAYOUT.hooks, ...String(name).split('/').map(safeName)) + '.hook.php';
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, code);
     });
     // a controller name may have folders (admin/Users); each segment is checked
     Object.entries(controllers).forEach(([name, code]) => {
@@ -551,5 +583,5 @@ const archiveDirectories = files => {
 
 module.exports = {
     covers, same, writeJson, routeControllers, controllerMethods, exportEntryToBackend, PULLED_FROM_EXPORT, STEP_TYPES, SYSTEM_HOOKS, LAYOUT, FILE_DIRS, refOf, read, write, cleanTable, fingerprint, diff, conflicts, pendingMigrations,
-    extendsError, check, archiveFiles, archiveDirectories, sameCode, safeName, renameHookClass, classPrefix, onlyTables, routeToApi, routeFromApi, normalizeRoute, devPlan, archiveSubset, lintPhp, phpAvailable, fileFingerprint, changedFiles, pack, SETTINGS_KEYS, DATABASE_SETTINGS, TARGET_SETTINGS, PRIVATE_SETTINGS, settingsFile, settingsFor, pickSettings, diffSettings, settingsPayload
+    isPlatformTable, extendsError, check, archiveFiles, archiveDirectories, sameCode, safeName, renameHookClass, classPrefix, onlyTables, routeToApi, routeFromApi, normalizeRoute, devPlan, archiveSubset, lintPhp, phpAvailable, fileFingerprint, changedFiles, pack, SETTINGS_KEYS, DATABASE_SETTINGS, TARGET_SETTINGS, PRIVATE_SETTINGS, settingsFile, settingsFor, pickSettings, diffSettings, settingsPayload
 };
