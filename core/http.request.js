@@ -51,7 +51,8 @@ exports.httpRequestObject = (method, path, body, appInfo, basicMode) => {
 }
 
 exports.setAuthorization = (httpRequest, token) => {
-    token = token || session.getKey('tokens').bearer;
+    token = token || (session.getKey('tokens') || {}).bearer;
+    if (!token) throw new Error('Not signed in (or the session expired) - run "foctl login"');
     httpRequest.headers['Authorization'] = `Bearer ${token}`;
 }
 

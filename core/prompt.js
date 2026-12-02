@@ -117,14 +117,15 @@ exports.orgAndAppQuest = async (skipApp, cmdData) => {
             }
         }
 
-        const { env } = await this.prompt([{
+        // --appEnv answers it; "env" is taken by --env (the foctl environment)
+        const { appEnv } = await this.prompt([{
             type: "list",
             choices: Object.keys(envs),
             default: 'default',
             message: "Select Environment",
-            name: "env"
+            name: "appEnv"
         }]);
-        cmdData.env = envs[env];
+        cmdData.env = envs[appEnv];
     }
 
     return cmdData;

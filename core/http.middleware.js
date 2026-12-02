@@ -14,11 +14,12 @@ module.exports = (httpRequest, appInfo) => {
             reject(err);
         };
 
-        authenticate.connect(false, appInfo).then(force => {
-            authenticate.assumeRole(appInfo, force).then(token => {
+        authenticate.connect(false, appInfo)
+            .then(force => authenticate.assumeRole(appInfo, force))
+            .then(token => {
                 httpRequestClient.setAuthorization(httpRequest, token);
-                httpRequestClient.httpClient(httpRequest).then(resolve, reject);
-            }, handleError);
-        }).catch(handleError);
+                return httpRequestClient.httpClient(httpRequest).then(resolve, reject);
+            })
+            .catch(handleError);
     });
 }
