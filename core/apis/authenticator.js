@@ -144,7 +144,7 @@ class Authenticator {
 
     static assumeRole(appInfo, force){
         return new Promise((resolve, reject) => {
-            if (appInfo.organisation && appInfo.appName){
+            if (appInfo && appInfo.organisation && appInfo.appName){
                 const assumedToken = session.getAssumedRoleToken(appInfo);
                 if (assumedToken && !force && !Authenticator.isTokenExpired(assumedToken)) return resolve(assumedToken);
 
