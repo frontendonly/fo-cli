@@ -231,7 +231,7 @@ class Node {
         const node = unwrap(await httpClient('POST', '/v2/nodes', { name: String(name) }));
         if (args.json) return log.json(node);
         log.success(`Node ${node.id} registered. Its secret is shown only now.`);
-        log.plain('On the machine, in the folder that holds setup-node.sh and agent.py, run:');
+        log.plain('On the new Ubuntu machine, run:');
         log.plain(node.command);
     }
 
