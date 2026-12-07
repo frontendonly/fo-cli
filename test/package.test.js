@@ -9,7 +9,9 @@ const root = path.join(__dirname, '..');
 
 test('the package ships the CLI, its modules and the platform defaults, and nothing local', () => {
     const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-pack-'));
-    const [pack] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--cache', cache], { cwd: root, encoding: 'utf-8' }));
+    const out = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--cache', cache], { cwd: root, encoding: 'utf-8' }));
+    // npm 11 prints [pack], npm 12 { [name]: pack }
+    const pack = Array.isArray(out) ? out[0] : Object.values(out)[0];
     const files = pack.files.map(f => f.path);
     for (const file of ['index.js', 'core/env.js', 'core/actions/backend.js', 'core/apis/authenticator.js', 'templates/default.json', 'LICENSE', 'README.md']) {
         assert.ok(files.includes(file), `${file} is missing from the package`);
