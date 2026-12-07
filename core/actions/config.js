@@ -1,10 +1,20 @@
+const fs = require('fs');
 const envVar = require('../env');
+const { getConfigPath } = require('../utils');
 const { log } = require('../ui');
 /**
  * variable --env.default=prod|local
  * variable --env.local.apiHosts=""
  */
 class Config {
+    // writes the shipped platform defaults to .env; an existing file is left alone
+    static async init(){
+        const file = getConfigPath('.env');
+        if (fs.existsSync(file)) return log.warn(`${file} already exists - change it with "foctl config set"`);
+        envVar.setConfig(require('../../templates/default.json'));
+        log.success(`Wrote ${file}`);
+    }
+
     static async set(){
         if (envVar.args.env) {
             const userDefined = envVar.getConfig();

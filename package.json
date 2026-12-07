@@ -1,13 +1,15 @@
 {
-    "name": "@jeli/fo-cli",
+    "name": "@frontendonly/cli",
     "version": "1.0.0",
     "description": "frontendOnly cli",
     "files": [
-        "dist"
+        "index.js",
+        "core/",
+        "templates/"
     ],
     "repository": {
-        "type": "github",
-        "url": "github+https://github.com/gojecks/fo-cli.git"
+        "type": "git",
+        "url": "git+https://github.com/frontendonly/fo-cli.git"
     },
     "keywords": [
         "frontendonly",
@@ -18,9 +20,9 @@
     "author": "Gojecks",
     "license": "MIT",
     "bugs": {
-        "url": "https://github.com/gojecks/fo-cli.git/issues"
+        "url": "https://github.com/frontendonly/fo-cli/issues"
     },
-    "homepage": "https://github.com/gojecks/fo-cli.git#readme",
+    "homepage": "https://github.com/frontendonly/fo-cli#readme",
     "scripts": {
         "foctl": "node ./index.js",
         "test": "node --test test/*.test.js"
@@ -29,15 +31,19 @@
         "foctl": "index.js"
     },
     "dependencies": {
-        "archiver": "^7.0.1",
+        "archiver": "^8.0.0",
         "axios": "^1.7.9",
-        "btoa": "^1.2.1",
         "form-data": "^4.0.1",
         "inquirer": "^8.0.0",
-        "minimist": "^1.2.0",
-        "uuid": "^11.1.1"
+        "minimist": "^1.2.0"
     },
     "engines": {
-        "node": ">=18"
+        "node": ">=20.19"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "overrides": {
+        "minimatch": "^11.0.10"
     }
 }

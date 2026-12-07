@@ -8,13 +8,13 @@ buckets. Talks to `https://api.frontendonly.com` via `axios`.
 ## Getting started
 
 ```
-npm install -g @jeli/fo-cli
+npm install -g @frontendonly/cli
 ```
 
 This installs the `foctl` command. To run it from a clone instead (every edit or `git pull` takes effect at once):
 
 ```
-cd fo-cli && npm link        # same as npm link -g; undo with npm unlink -g @jeli/fo-cli
+cd fo-cli && npm link        # same as npm link -g; undo with npm unlink -g @frontendonly/cli
 ```
 
 With nvm the link belongs to the active Node version; run `npm link` again after switching. Then check the setup with
@@ -40,7 +40,7 @@ foctl <command> <method> [...args]
 
 | Command | Method | What it does |
 |---|---|---|
-| `config` | `set` / `list` / `unset` | Merge `--env.<key>=<value>` into `~/.foctl/.env`; list flattened config; remove an env block |
+| `config` | `init` / `set` / `list` / `unset` | `init` writes the platform defaults to `~/.foctl/.env` if it is missing (without it foctl uses them anyway); merge `--env.<key>=<value>` into `~/.foctl/.env`; list flattened config; remove an env block |
 | `org` | `new` / `rm` / `load` / `list` / `sync` | Org CRUD. `rm` cascade-deletes apps (ownership-checked). `load` pulls orgs you own/are a member of. `sync` refetches one org by name |
 | `app` | `new` | Prompts for app details + storage tier, creates it server-side |
 | | `rm` | Ownership-checked delete |

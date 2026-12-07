@@ -39,7 +39,10 @@ const fetchSpec = async () => {
 const matches = (route, method, callPath) => {
     if (route.METHOD !== method) return false;
     if (route.URL === callPath) return true;
-    return !!route.regex && new RegExp(`^${route.regex}`).test(callPath);
+    if (route.regex && new RegExp(`^${route.regex}`).test(callPath)) return true;
+    // strict param regexes (ids, enums) reject the placeholder, so also match :param as any one segment
+    const pattern = route.URL.split('/').map(s => s.startsWith(':') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/');
+    return new RegExp(`^${pattern}$`).test(callPath);
 };
 
 test('every fo-cli API call is in the published route list', async t => {

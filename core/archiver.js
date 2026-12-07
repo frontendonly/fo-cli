@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 const { log, color } = require('./ui');
 
 module.exports = (config) => {
@@ -21,7 +21,7 @@ module.exports = (config) => {
         }
 
         const output = fs.createWriteStream(config.filePath);
-        const archive = archiver('zip', {
+        const archive = new ZipArchive({
             zlib: { level: 9 }
         });
 

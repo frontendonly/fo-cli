@@ -1,4 +1,4 @@
-const btoa = require('btoa');
+const btoa = value => Buffer.from(value).toString('base64');
 const env = require('./env');
 const session = require('./session');
 const request = require('axios');

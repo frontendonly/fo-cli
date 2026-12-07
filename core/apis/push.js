@@ -1,6 +1,6 @@
 const httpClient = require('../http');
 const pushApi = '/database/push';
-const { v4: uuidv4 } = require('uuid');
+const uuidv4 = () => require('crypto').randomUUID();
 const { log } = require('../ui');
 /**
  * 

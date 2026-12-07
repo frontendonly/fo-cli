@@ -2,7 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 const axios = require('axios');
 const FormData = require('form-data');
 const httpClient = require('./http');
@@ -37,7 +37,7 @@ const importApp = async (orgAndApp, filePath) => {
 // files go under directories/ (the app's folders); rootFiles (name -> content) sit beside meta.json, e.g. storedQuery.json
 const writeArchive = (filePath, meta, files, rootFiles = {}) => new Promise((resolve, reject) => {
     const output = fs.createWriteStream(filePath);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
     output.on('close', () => resolve(filePath));
     archive.on('error', reject);
     archive.pipe(output);

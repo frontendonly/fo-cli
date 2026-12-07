@@ -272,14 +272,26 @@ const pushTarget = async (config, name, opts = {}) => {
     const left = promote.schemaSteps(local.tables, after.tables || {});
     if (left.steps.length) log.warn(`${backend.LAYOUT.tables}/ still differs from ${label(app)} by ${left.steps.length} step(s) - write a migration in ${backend.LAYOUT.migrations}/ for them`);
     if (changes.hooks.added.length || changes.hooks.changed.length) {
-        if (app.restart) restartTarget(app);
+        if (app.restart) await restartTarget(app);
         else log.warn('Hooks load on the next API server restart');
     }
     log.success(`Pushed to ${label(app)}`);
     return changes;
 };
 
-const restartTarget = app => {
+// the command comes from the repo's fo.project.json: show it and ask first (--yes runs it); asked once per run
+const restartAnswers = new Map();
+const restartTarget = async app => {
+    if (!restartAnswers.has(app.restart)) {
+        let run = false;
+        try {
+            ({ runRestart: run } = await require('../prompt').prompt({ type: 'confirm', name: 'runRestart', default: false, message: `Run the restart command "${app.restart}"?` }));
+        } catch (e) {
+            if (e.code !== 'ERR_FOCTL_INPUT') throw e;
+        }
+        restartAnswers.set(app.restart, run);
+    }
+    if (!restartAnswers.get(app.restart)) return log.warn(`Restart skipped (pass --yes to run "${app.restart}"); restart the API server yourself so hooks load`);
     log.info(`Restarting: ${app.restart}`);
     try {
         execSync(app.restart, { stdio: 'inherit' });
@@ -360,7 +372,7 @@ const devPush = async (config, app, dir, rels) => {
             }
         }
     }
-    if (plan.hooks.length && app.restart) restartTarget(app);
+    if (plan.hooks.length && app.restart) await restartTarget(app);
     if (done.length) log.success(`${new Date().toLocaleTimeString()} pushed ${done.join(', ')} to ${label(app)} (${Date.now() - started} ms)${plan.hooks.length && !app.restart ? ' - restart the API server for hook changes' : ''}`);
 };
 

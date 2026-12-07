@@ -3,7 +3,8 @@ const args = minimist(process.argv);
 const { getConfigPath, readFile, writePrivate, ensurePrivate } = require('./utils');
 const envPath = '.env';
 ensurePrivate(getConfigPath(envPath));
-const envVars = readFile(getConfigPath(envPath), true);
+// no ~/.foctl/.env yet: the shipped platform defaults (public app key)
+const envVars = readFile(getConfigPath(envPath), true) || require('../templates/default.json');
 
 class Envs {
     static args = args;

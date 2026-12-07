@@ -4,7 +4,7 @@ const backendApi = require('../backend-api');
 const utils = require('../utils');
 const foJson = utils.foJson.get();
 const { editor, promptName  } = require('../prompt');
-const { v4: uuidv4 } = require('uuid');
+const uuidv4 = () => require('crypto').randomUUID();
 const envVar = require('../env');
 const { log } = require('../ui');
 

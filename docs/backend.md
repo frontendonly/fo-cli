@@ -135,7 +135,8 @@ hook, controller, workflow and template files are uploaded on their own, a new m
 are saved and published, a change in `scheduler/`, `events/`, `kafka/` or `email/` is pushed (skipped with a warning
 when a secret or a job's route is missing), and a change in `tables/` is only reported (run `push` to turn it into a
 migration). It checks first and skips a save with errors. Hooks load on an API server restart: give the target a `restart` command and
-dev runs it after hook changes. It starts with a full push (`--no-initial` to skip).
+dev (and `push`) runs it after hook changes. It comes from the repo, so foctl shows it and asks first, once per run;
+`--yes` runs it without asking, and without a terminal it is skipped. It starts with a full push (`--no-initial` to skip).
 
 `backend/` holds the live app's hook class names; a staging copy's hooks are renamed by the platform when they load,
 and back again when pulled or compared, so the same files serve both.

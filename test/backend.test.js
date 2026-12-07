@@ -407,11 +407,11 @@ test('pull saves the controllers routes.json names, skipping NO_CTRL and workflo
 });
 
 test('an export archive is read and only controllers, workflows and templates map into backend/', async () => {
-    const archiver = require('archiver');
+    const { ZipArchive } = require('archiver');
     const zipPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-unzip-')), 'export.zip');
     await new Promise((resolve, reject) => {
         const out = fs.createWriteStream(zipPath);
-        const archive = archiver('zip');
+        const archive = new ZipArchive();
         out.on('close', resolve);
         archive.on('error', reject);
         archive.pipe(out);
