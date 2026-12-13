@@ -200,3 +200,32 @@ test('platform calls (no app) use the platform sign-in instead of assuming an ap
     assert.strictEqual(await Authenticator.assumeRole(undefined, false), null);
     assert.strictEqual(await Authenticator.assumeRole({}, false), null);
 });
+
+test('status shows a failed install, an automatic cordon and the trust report', async () => {
+    reset({ json: false });
+    replies[`GET /v2/nodes/${ID}`] = { node: {
+        id: ID, name: 'laptop', online: true, cordoned: true, seenAt: 1,
+        autoCordon: { reason: '3 unasked container stops in 7 days', at: 1 },
+        install: { state: 'failed', step: 'lxd init', message: 'storage pool exists', at: 2 },
+        trust: { level: 'verified' }, machine: { agent: '19', integrity: { secureBoot: true, tpm: false, apparmor: true, lockdown: 'integrity' } }
+    }, orphans: [], jobs: [] };
+    const log = console.log;
+    const out = [];
+    console.log = (...a) => out.push(a.join(' '));
+    try { await Node.status(ID); } finally { console.log = log; }
+    const text = out.join('\n');
+    assert.match(text, /cordoned \(auto\)/);
+    assert.match(text, /3 unasked container stops/);
+    assert.match(text, /Install failed at lxd init/);
+    assert.match(text, /Trust: verified/);
+    assert.match(text, /no TPM/);
+});
+
+test('rm points at the uninstall command', async () => {
+    reset({ json: false });
+    const log = console.log;
+    const out = [];
+    console.log = (...a) => out.push(a.join(' '));
+    try { await Node.rm(ID); } finally { console.log = log; }
+    assert.match(out.join('\n'), /sudo fo-node uninstall/);
+});

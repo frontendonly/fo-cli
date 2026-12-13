@@ -44,8 +44,23 @@ const agentLabel = node => {
 
 const state = node => [
     node.online ? color.green('online') : color.gray('offline'),
-    node.cordoned ? color.yellow('cordoned') : ''
+    node.cordoned ? color.yellow(node.autoCordon ? 'cordoned (auto)' : 'cordoned') : '',
+    node.install ? color.red(`install ${node.install.state}`) : ''
 ].filter(Boolean).join(', ');
+
+// what the host reports it enforces; the core drops a verified node to community while any is missing
+function printTrust(node) {
+    const report = (node.machine || {}).integrity;
+    const level = (node.trust || {}).level || 'community';
+    if (!report) return log.plain(`Trust: ${level} · no integrity report yet`);
+    const flag = (ok, label) => ok ? color.green(label) : color.gray(`no ${label}`);
+    log.plain(`Trust: ${level} · ${[flag(report.secureBoot, 'Secure Boot'), flag(report.tpm, 'TPM'), flag(report.apparmor, 'AppArmor'), `lockdown ${report.lockdown || 'none'}`].join(', ')}`);
+}
+
+function printIssues(node) {
+    if (node.install) log.warn(`Install ${node.install.state} at ${node.install.step || '?'} (${when(node.install.at)}): ${node.install.message || ''}`);
+    if (node.autoCordon) log.warn(`Cordoned automatically ${when(node.autoCordon.at)}: ${node.autoCordon.reason} - only a platform admin lifts it (foctl node uncordon)`);
+}
 
 function printJob(job) {
     const out = [job.result && job.result.stdout, job.result && job.result.stderr, job.error].filter(Boolean).join('\n').trim();
@@ -210,6 +225,8 @@ class Node {
         log.plain(`${machine.hostname || '?'} · ${machine.os || '?'} · ${machine.cpus || 0} CPU · ${machine.memoryMB || 0} MB RAM · LXD ${machine.lxd || '?'} · agent ${agentLabel(node)}`);
         if (machine.updateError) log.warn(`Last agent update: ${machine.updateError}`);
         log.plain(`Free: ${(node.free || {}).memoryMB || 0} MB RAM, ${(node.free || {}).diskGB || 0} GB of the ${machine.poolGB || 0} GB pool · ${node.tunnel ? `tunnel ${node.tunnel.id}` : 'LAN only'} · seen ${when(node.seenAt)}`);
+        printTrust(node);
+        printIssues(node);
         printContainers(node, orphans);
         if (jobs.length) {
             log.title('Recent jobs');
@@ -265,6 +282,7 @@ class Node {
         if (args.json) return log.json(result);
         log.success(`Node ${id} removed${(result.held || []).length ? ` - left untracked: ${result.held.join(', ')}` : ''}`);
         if (result.note) log.warn(result.note);
+        log.info('Its agent is told to stop. Clear the machine with: sudo fo-node uninstall');
     }
 
     // foctl node cordon <node>
