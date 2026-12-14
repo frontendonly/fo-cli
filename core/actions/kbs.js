@@ -35,6 +35,7 @@ class Kbs {
         log.title(`KBS ${status.url} - ${status.healthy ? color.green('healthy') : color.red('unreachable')}`);
         const policies = Object.entries(status.policies || {});
         log.plain(`Policies: ${policies.length ? policies.map(([kind, p]) => `${kind} (${when(p.updatedAt)})`).join(', ') : 'KBS defaults'}`);
+        policies.filter(([, p]) => p.allowsSample).forEach(([kind]) => log.warn(`The ${kind} policy lets in the sample attester - testing only, replace it before storing real secrets`));
         log.plain(`Resources: ${status.resources || 0}`);
         printSync(status.lastSync);
     }
@@ -82,6 +83,7 @@ class Kbs {
         saved.pushed
             ? log.success(`${kind} policy set and pushed to the KBS`)
             : log.warn(`${kind} policy stored but the KBS did not take it - it is pushed again at the next sync`);
+        if (saved.allowsSample) log.warn(`This policy lets in the sample attester - testing only, replace it before storing real secrets`);
     }
 
     // foctl kbs sync

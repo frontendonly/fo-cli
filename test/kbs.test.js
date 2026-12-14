@@ -88,6 +88,19 @@ test('status shows health, policies and a failed sync', async () => {
     assert.match(out, /not reachable/);
 });
 
+test('a sample-attester policy is warned about in status and after upload', async () => {
+    reset({ json: false });
+    replies['GET /v2/kbs'] = { url: 'https://kbs.example', healthy: true, policies: { resource: { updatedAt: 1, allowsSample: true }, attestation: { updatedAt: 1, allowsSample: false } }, resources: 0, lastSync: null };
+    const out = await captured(() => Kbs.status());
+    assert.match(out, /resource policy lets in the sample attester/);
+    assert.doesNotMatch(out, /attestation policy lets in/);
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kbs-')), 'p.rego');
+    fs.writeFileSync(file, 'package policy\n');
+    answers.ok = true;
+    replies['PUT /v2/kbs/policies/resource'] = { policy: 'resource', pushed: true, allowsSample: true };
+    assert.match(await captured(() => Kbs.policy('resource', file)), /testing only/);
+});
+
 test('status says when no KBS is deployed', async () => {
     reset({ json: false });
     replies['GET /v2/kbs'] = { url: '', healthy: false, policies: {}, resources: 0, lastSync: null };
