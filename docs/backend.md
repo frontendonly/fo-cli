@@ -25,9 +25,11 @@ with its code, and be tried on a staging copy of the app before going live. No l
     events/topics.json     topics the app owns: { "<name>": { acl, mode } }; members go in topics.<target>.json
     kafka/                 connectors.json, subscriptions.json ("<connector>/<topic>"), config.json (limits)
     email/                 config.json (provider), routing.json (inbound forwarding)
+    sites/<site>.json      a site's SEO config: appName, icon, lang, seo { title, description, ogImage, canonical,
+                           indexable, twitterCard, robotsExtra, structuredData }; per target in <site>.<target>.json
 ```
 
-The `scheduler/`, `events/`, `kafka/` and `email/` files are optional: a part with no file is left alone on the
+The `scheduler/`, `events/`, `kafka/`, `email/` and `sites/` files are optional: a part with no file is left alone on the
 server.
 - **Jobs:** only the app's own cron jobs (`svc` routes starting with `cron`). The platform's built-in jobs stay with
   the platform.
@@ -36,6 +38,9 @@ server.
   - A job must not run against a route that isn't there.
 - **Topics:** owned by the app (`app:<name>`), not the person who pushed, so any admin can push changes. Hooks publish
   to them with `$this->publishTopic($name, $data)`.
+- **Sites:** `<site>` must be a site in `fo.project.json`, already deployed (`foctl sites deploy`). Push merges the
+  changed keys into the site's `config.json` and publishes it, which rewrites its `robots.txt` and `sitemap.xml`. Keep
+  `"indexable": false` in the dev target's file so only the live site is indexed.
 - **Per-environment values** (brokers, SMTP host, routing domain, topic members) go in `<file>.<target>.json`, like
   settings.
 - **Secrets** (Kafka passwords and certificates, webhook header values, email passwords and API keys) never go in
@@ -132,7 +137,7 @@ A project without `targets` keeps working: `live` is the app and `staging` the `
 
 `foctl backend dev` watches `backend/` and pushes each saved change to `local` (`--to` another target with `--force`):
 hook, controller, workflow and template files are uploaded on their own, a new migration is applied, queries and routes
-are saved and published, a change in `scheduler/`, `events/`, `kafka/` or `email/` is pushed (skipped with a warning
+are saved and published, a change in `scheduler/`, `events/`, `kafka/`, `email/` or `sites/` is pushed (skipped with a warning
 when a secret or a job's route is missing), and a change in `tables/` is only reported (run `push` to turn it into a
 migration). It checks first and skips a save with errors. Hooks load on an API server restart: give the target a `restart` command and
 dev (and `push`) runs it after hook changes. It comes from the repo, so foctl shows it and asks first, once per run;

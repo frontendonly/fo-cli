@@ -12,6 +12,8 @@ const backend = require('../backend');
 const backendApi = require('../backend-api');
 const services = require('../backend-services');
 const servicesApi = require('../backend-services-api');
+const sites = require('../backend-sites');
+const sitesApi = require('../backend-sites-api');
 const promote = require('../promote');
 const Transfer = require('../transfer');
 
@@ -71,12 +73,13 @@ const loadProject = () => {
 
 const snapshotFile = app => utils.getPath(utils.safeSegment(app.organisation), utils.safeSegment(app.appName), 'snapshot.json');
 const readSnapshot = app => utils.readFile(snapshotFile(app), true);
-const saveSnapshot = (app, state, files = null, servicesState = null) => {
+const saveSnapshot = (app, state, files = null, servicesState = null, sitesState = null) => {
     const file = snapshotFile(app);
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const previous = utils.readFile(file, true) || {};
     fs.writeFileSync(file, JSON.stringify(Object.assign({ pulledAt: new Date().toISOString() }, backend.fingerprint(state),
-        { files: files || previous.files || null, services: servicesState ? Object.assign({}, previous.services, services.fingerprint(servicesState)) : (previous.services || null) }), null, 2));
+        { files: files || previous.files || null, services: servicesState ? Object.assign({}, previous.services, services.fingerprint(servicesState)) : (previous.services || null),
+            sites: sitesState ? Object.assign({}, previous.sites, sites.fingerprint(sitesState)) : (previous.sites || null) }), null, 2));
 };
 
 // jobs, topics, Kafka and email for a target: what backend/ wants, what the server has, the difference
@@ -94,6 +97,37 @@ const printServices = (result, opts = {}) => {
     if (!result) return;
     log.list(services.summary(result.changes));
     Object.entries(result.unavailable).forEach(([key, message]) => log.warn(`${key}: ${message}`));
+};
+
+// the SEO part of each site's config.json for a target: what backend/sites/ wants, what the server has, the difference
+const sitesChanges = async (config, name, app) => {
+    const local = sites.read(project.backendDir(config));
+    if (local.errors.length) throw new Error(local.errors.join('\n'));
+    const wanted = sites.forTarget(local, name);
+    if (!Object.keys(wanted).length) return null;
+    const fetched = await sitesApi.fetchSites(app, Object.keys(wanted));
+    return Object.assign({ wanted, changes: sites.diff(wanted, fetched.server) }, fetched);
+};
+
+const printSites = result => {
+    if (!result) return;
+    log.list(sites.summary(result.changes));
+    Object.entries(result.unavailable).forEach(([name, message]) => log.warn(`site ${name}: ${message}`));
+};
+
+const sitesCheck = (config, dir) => sites.check(dir, project.siteNames(config), Object.keys(config.targets || {}));
+
+// changed keys go out per site; the server merges them into config.json and publishes (robots.txt and sitemap.xml with it)
+const pushSites = async (app, result) => {
+    for (const [name, keys] of Object.entries(result.changes)) {
+        if (!keys || !keys.length) continue;
+        await sitesApi.pushSite(app, name, sites.payload(keys, result.wanted[name], result.raw[name], app));
+        log.success(`Site ${name} saved and published: ${keys.join(', ')}`);
+    }
+    const after = await sitesApi.fetchSites(app, Object.keys(result.wanted));
+    const left = sites.diff(result.wanted, after.server);
+    Object.entries(left).filter(([, keys]) => keys && keys.length).forEach(([name, keys]) => log.warn(`Site ${name} still differs after the push: ${keys.join(', ')}`));
+    return after.server;
 };
 
 const confirmOrStop = async message => {
@@ -161,7 +195,7 @@ const reportSettings = (app, sent, stillDifferent) => {
 const hasChanges = (changes, opts = {}) => changes.pending.length || changes.queries.added.length || changes.queries.changed.length
     || changes.hooks.added.length || changes.hooks.changed.length || changes.routes.added.length || changes.routes.changed.length
     || (changes.files || []).length || ((changes.settings || {}).keys || []).length || (opts.prune && (changes.queries.serverOnly.length || changes.routes.serverOnly.length))
-    || (changes.services && services.hasChanges(changes.services.changes, opts));
+    || (changes.services && services.hasChanges(changes.services.changes, opts)) || (changes.sites && sites.hasChanges(changes.sites.changes));
 
 // the app whose key signs an archive: a replica (staging) is imported under its source app's key
 const keyAppName = (config, name) => project.target(config, name).replicaOf || project.target(config, name).appName;
@@ -200,7 +234,7 @@ const reportImport = (app, result = {}) => {
 const pushTarget = async (config, name, opts = {}) => {
     const app = await appFor(config, name);
     const dir = project.backendDir(config);
-    const errors = backend.check(dir, { organisation: config.organisation, app: config.app }).errors.concat(services.check(dir).errors);
+    const errors = backend.check(dir, { organisation: config.organisation, app: config.app }).errors.concat(services.check(dir).errors, sitesCheck(config, dir).errors);
     if (errors.length) {
         errors.forEach(e => log.error(e));
         throw new Error('Fix the errors above (foctl backend check) before pushing');
@@ -216,18 +250,22 @@ const pushTarget = async (config, name, opts = {}) => {
     printChanges(app, changes);
     changes.services = await servicesChanges(config, name, app);
     printServices(changes.services);
+    changes.sites = await sitesChanges(config, name, app);
+    printSites(changes.sites);
     const servicesPlan = changes.services ? services.plan(changes.services.wanted, changes.services.server, changes.services.changes,
         { prune: !!opts.prune, secrets: services.readSecrets(services.secretsFile(config.root, name)), ids: changes.services.ids }) : null;
     if (servicesPlan && servicesPlan.missing.length && hasChanges(changes, opts) && !opts.dryRun) {
         throw new Error(`Secrets missing for ${name}: ${servicesPlan.missing.join(', ')} - add them to ${services.secretsFile(config.root, name)} (KEY=value, kept outside the repo)`);
     }
     const conflicts = backend.conflicts(changes, snapshot, server)
-        .concat(changes.services ? services.conflicts(changes.services.changes, snapshot && snapshot.services, changes.services.server) : []);
+        .concat(changes.services ? services.conflicts(changes.services.changes, snapshot && snapshot.services, changes.services.server) : [])
+        .concat(changes.sites ? sites.conflicts(changes.sites.changes, snapshot && snapshot.sites, changes.sites.server) : []);
     if (conflicts.length) {
         log.warn(`Changed on the server since your last pull: ${conflicts.join(', ')}`);
         if (!opts.force) throw new Error('Pull first (foctl backend pull), or pass --force to overwrite them');
     }
-    if (opts.json) log.json(Object.assign({}, changes, { services: changes.services && { changes: changes.services.changes, requests: servicesPlan.requests.map(r => r.label) } }));
+    if (opts.json) log.json(Object.assign({}, changes, { services: changes.services && { changes: changes.services.changes, requests: servicesPlan.requests.map(r => r.label) },
+        sites: changes.sites && changes.sites.changes }));
     if (opts.dryRun || !hasChanges(changes, opts)) {
         if (!hasChanges(changes, opts)) log.success('Nothing to push');
         return changes;
@@ -266,9 +304,10 @@ const pushTarget = async (config, name, opts = {}) => {
         await servicesApi.sendPlan(app, servicesPlan.requests, changes.services.ids, request => log.success(`Saved ${request.label}`));
         servicesAfter = (await servicesApi.fetchServices(app, Object.keys(changes.services.wanted))).server;
     } else if (changes.services) servicesAfter = changes.services.server;
+    const sitesAfter = changes.sites ? (sites.hasChanges(changes.sites.changes) ? await pushSites(app, changes.sites) : changes.sites.server) : null;
 
     const after = await fetchAsLive(config, app);
-    saveSnapshot(app, after, files, servicesAfter);
+    saveSnapshot(app, after, files, servicesAfter, sitesAfter);
     const left = promote.schemaSteps(local.tables, after.tables || {});
     if (left.steps.length) log.warn(`${backend.LAYOUT.tables}/ still differs from ${label(app)} by ${left.steps.length} step(s) - write a migration in ${backend.LAYOUT.migrations}/ for them`);
     if (changes.hooks.added.length || changes.hooks.changed.length) {
@@ -304,9 +343,10 @@ const restartTarget = async app => {
 const devPush = async (config, app, dir, rels) => {
     const plan = backend.devPlan(rels, dir);
     plan.services = rels.some(rel => services.FOLDERS.some(folder => String(rel).split(path.sep).join('/').startsWith(`${folder}/`)));
-    if (!plan.files.length && !plan.queries && !plan.routes && !plan.migrations.length && !plan.tables && !plan.settings && !plan.services) return;
+    plan.sites = rels.some(rel => String(rel).split(path.sep).join('/').startsWith(`${sites.FOLDER}/`));
+    if (!plan.files.length && !plan.queries && !plan.routes && !plan.migrations.length && !plan.tables && !plan.settings && !plan.services && !plan.sites) return;
     const started = Date.now();
-    const errors = backend.check(dir, { organisation: config.organisation, app: config.app }, { php: false }).errors.concat(services.check(dir).errors);
+    const errors = backend.check(dir, { organisation: config.organisation, app: config.app }, { php: false }).errors.concat(services.check(dir).errors, sitesCheck(config, dir).errors);
     if (backend.phpAvailable()) plan.hooks.forEach(name => {
         const problem = backend.lintPhp(path.join(dir, backend.LAYOUT.hooks, `${name}.hook.php`));
         if (problem) errors.push(`${backend.LAYOUT.hooks}/${name}.hook.php: ${problem}`);
@@ -372,6 +412,13 @@ const devPush = async (config, app, dir, rels) => {
             }
         }
     }
+    if (plan.sites) {
+        const result = await sitesChanges(config, args.to || 'local', app);
+        if (result && sites.hasChanges(result.changes)) {
+            await pushSites(app, result);
+            done.push(`site config (${Object.entries(result.changes).filter(([, keys]) => keys && keys.length).map(([name]) => name).join(', ')})`);
+        }
+    }
     if (plan.hooks.length && app.restart) await restartTarget(app);
     if (done.length) log.success(`${new Date().toLocaleTimeString()} pushed ${done.join(', ')} to ${label(app)} (${Date.now() - started} ms)${plan.hooks.length && !app.restart ? ' - restart the API server for hook changes' : ''}`);
 };
@@ -394,7 +441,7 @@ class Staging {
 }
 
 class Backend {
-    // foctl backend pull [--from live|staging] - server tables, queries and hooks -> backend/
+    // foctl backend pull [--from live|staging] - server tables, queries, hooks, services and site SEO config -> backend/
     static async pull() {
         const config = loadProject();
         const app = await appFor(config, args.from || 'live');
@@ -429,11 +476,19 @@ class Backend {
         const keep = Object.fromEntries(Object.entries(fetched.server).filter(([key, value]) => services.PARTS.some(p => p.key === key)
             && (managed.includes(key) || services.hasContent(key, value))));
         services.write(dir, keep, args.from || 'live');
+        // a site goes in backend/sites/ when it is managed there already or its config has SEO values
+        const managedSites = Object.keys(sites.read(dir).sites);
+        const siteNames = [...new Set(project.siteNames(config).concat(managedSites))];
+        const fetchedSites = siteNames.length ? await sitesApi.fetchSites(app, siteNames) : { server: {}, unavailable: {} };
+        const keepSites = Object.fromEntries(Object.entries(fetchedSites.server).filter(([name, value]) => managedSites.includes(name) || Object.keys(value).length));
+        sites.write(dir, keepSites, args.from || 'live');
+        Object.entries(fetchedSites.unavailable).forEach(([name, message]) => log.warn(`site ${name} not pulled: ${message}`));
         // only the files just written match the server; others keep their last-push state
         const written = Object.fromEntries(Object.entries(backend.fileFingerprint(dir))
             .filter(([rel]) => rel.startsWith(`${backend.LAYOUT.hooks}/`) || pulledFiles.includes(rel)));
-        saveSnapshot(app, state, Object.assign({}, (readSnapshot(app) || {}).files || {}, written), fetched.server);
+        saveSnapshot(app, state, Object.assign({}, (readSnapshot(app) || {}).files || {}, written), fetched.server, fetchedSites.server);
         if (Object.keys(keep).length) log.info(`Also pulled: ${Object.keys(keep).join(', ')}`);
+        if (Object.keys(keepSites).length) log.info(`Site config pulled: ${Object.keys(keepSites).join(', ')}`);
         // schedulers always get a line: the platform's own jobs are left out on purpose
         if (fetched.unavailable.jobs) log.warn(`Scheduler not pulled: ${fetched.unavailable.jobs}`);
         else {
@@ -451,8 +506,9 @@ class Backend {
         const config = loadProject();
         const result = backend.check(project.backendDir(config), { organisation: config.organisation, app: config.app });
         const servicesResult = services.check(project.backendDir(config));
-        result.errors.push(...servicesResult.errors);
-        result.warnings.push(...servicesResult.warnings);
+        const sitesResult = sitesCheck(config, project.backendDir(config));
+        result.errors.push(...servicesResult.errors, ...sitesResult.errors);
+        result.warnings.push(...servicesResult.warnings, ...sitesResult.warnings);
         result.warnings.forEach(w => log.warn(w));
         result.errors.forEach(e => log.error(e));
         if (args.json) log.json(result);
@@ -475,7 +531,9 @@ class Backend {
         printChanges(app, changes);
         const servicesResult = await servicesChanges(config, args.to || 'live', app);
         printServices(servicesResult);
-        if (args.json) log.json(Object.assign({}, changes, { services: servicesResult && servicesResult.changes }));
+        const sitesResult = await sitesChanges(config, args.to || 'live', app);
+        printSites(sitesResult);
+        if (args.json) log.json(Object.assign({}, changes, { services: servicesResult && servicesResult.changes, sites: sitesResult && sitesResult.changes }));
     }
 
     /**
