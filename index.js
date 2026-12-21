@@ -4,6 +4,9 @@ const { orgAndAppQuest } = require('./core/prompt');
 const project = require('./core/project');
 const { color, log } = require('./core/ui');
 const commandName = env.args._[2];
+// read before the splice below takes the words off env.args._
+let targetWord = null;
+try { targetWord = project.positionalTarget(project.read(), env.args); } catch (e) {}
 let otherArgs = env.args._.splice(3);
 const scriptPath = `./core/actions/${commandName}`;
 const { KNOWN_COMMANDS: knownCommands, listActions, resolveHandler } = require('./core/dispatcher');
@@ -12,6 +15,22 @@ const printCommandList = (title, commands) => {
     log.plain();
     log.title(title);
     log.list(commands);
+};
+
+// "foctl backend push dev" means --to dev; a backend action takes no other words, so an unknown one is refused
+const applyTargetWord = (fn, methodName, words) => {
+    if (!project.TARGET_COMMANDS.includes(commandName) || !words.length) return;
+    const config = project.read();
+    const named = targetWord;
+    if (named && String(words[0]) === named) {
+        const flag = env.args.to || env.args.from;
+        if (flag && flag !== named) throw new Error(`Two targets given: "${named}" and --${env.args.to ? 'to' : 'from'} ${flag}`);
+        words.shift();
+        env.args.to = env.args.from = named;
+    }
+    if (commandName === 'backend' && words.length) {
+        throw new Error(`Unknown target "${words[0]}" for backend ${methodName}${config ? ` - ${project.FILE} has ${project.targetNames(config).join(', ')}` : ''}`);
+    }
 };
 
 const main = async () => {
@@ -33,13 +52,15 @@ const main = async () => {
             return;
         }
 
+        applyTargetWord(fn, methodName, otherArgs);
+
         // trigger instance
         let orgAndApp = null;
         if (cmd.withInstance) {
             if (!cmd.withInstance.skip.includes(methodName)) {
                 let instance = { organisation: otherArgs.shift(), appName: otherArgs.shift() };
                 if (!instance.organisation && env.args.organisation === undefined) {
-                    const fromProject = project.instanceFromProject(project.read());
+                    const fromProject = project.instanceFromProject(project.read(), env.args);
                     if (fromProject) {
                         // --appName still picks another app of the project's organisation
                         instance = Object.assign(fromProject, env.args.appName !== undefined ? { appName: undefined } : {});

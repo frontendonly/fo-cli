@@ -30,6 +30,18 @@ const coerce = (question, value) => {
     return typeof value === 'string' ? value : String(value);
 };
 
+// the deployment fo.project.json's target names (by name or host), when this app has it and --appEnv wasn't given
+const targetDeployment = envs => {
+    const { args } = require('./env');
+    if (args.appEnv !== undefined) return null;
+    const project = require('./project');
+    const chosen = project.selectedTarget(project.read(), args);
+    if (!chosen || chosen.deployment === undefined || chosen.deployment === false) return null;
+    const wanted = String(chosen.deployment);
+    return Object.keys(envs).find(key => key === wanted || envs[key] === wanted) || null;
+};
+exports.targetDeployment = targetDeployment;
+
 exports.prompt = async questions => {
     const { args } = require('./env');
     const list = Array.isArray(questions) ? questions : [questions];
@@ -117,8 +129,9 @@ exports.orgAndAppQuest = async (skipApp, cmdData) => {
             }
         }
 
-        // --appEnv answers it; "env" is taken by --env (the foctl environment)
-        const { appEnv } = await this.prompt([{
+        // --appEnv answers it, else the target's "deployment"; "env" is taken by --env (the foctl environment)
+        const fromTarget = targetDeployment(envs);
+        const { appEnv } = fromTarget ? { appEnv: fromTarget } : await this.prompt([{
             type: "list",
             choices: Object.keys(envs),
             default: 'default',

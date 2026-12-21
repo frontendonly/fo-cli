@@ -4,7 +4,7 @@
   `--yes` answers confirmations with yes and takes each question's default (`buckets init` treats its yes/no
   settings as settings: `--yes` keeps their defaults). The "Select Environment" question for an app with standalone
   deployments is answered by `--appEnv <name>` (`--appEnv default` for the platform), since `--env` picks the foctl
-  environment.
+  environment. Inside a project, the target's `deployment` in `fo.project.json` answers it when `--appEnv` isn't given.
 - **Without a terminal**, a question that still needs an answer fails straight away and names the flag to pass,
   instead of hanging.
 - **`--json`** prints a machine-readable result on stdout (lists, deploy results, job lists, `doctor`); every

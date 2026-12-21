@@ -116,7 +116,10 @@ set; without it the archive's queries replace the app's whole set when imported.
 
 ## Targets and testing locally
 
-Each target names its environment (from `~/.foctl/.env`) and app; `--to` / `--from` picks one (default `live`):
+Each target names its environment (from `~/.foctl/.env`) and app; `--to` / `--from` picks one (default `live`), or
+the target's name after the action: `foctl backend push dev` is `--to dev`. A word that isn't a target is refused, never
+ignored. `foctl sites` takes the target the same way (`foctl sites deploy dev`). Any command run inside the project
+without a target uses `live`'s environment and address.
 
 ```json
 {
@@ -131,7 +134,8 @@ Each target names its environment (from `~/.foctl/.env`) and app; `--to` / `--fr
 ```
 
 A target may also set `apiHost` (and `origin`) to its server's address, which then wins over its environment's; it
-must be `http(s)://`. Keys and sessions stay in `~/.foctl` (the environment's), never in `fo.project.json`.
+must be `http(s)://`. A target's `deployment` also answers foctl's "Select Environment" question (`--appEnv`), so
+`foctl sites deploy dev` uploads to the deployment `dev` names without asking. Keys and sessions stay in `~/.foctl` (the environment's), never in `fo.project.json`.
 
 A project without `targets` keeps working: `live` is the app and `staging` the `"staging"` key, both in `"env"`.
 

@@ -71,14 +71,25 @@ const target = (config, name = DEFAULT_TARGET) => {
     throw new Error(`Unknown target "${name}" - ${FILE} has ${Object.keys(config.targets || {}).concat(['live']).filter((v, i, a) => a.indexOf(v) === i).join(', ')}`);
 };
 
-// the target this run names: --to/--from, or local for "backend dev"; null when none is named
-const selectedTargetName = (argv = {}) => argv.to || argv.from || (argv._ && argv._[2] === 'backend' && argv._[3] === 'dev' ? 'local' : null);
+// commands whose actions take a target after them: "foctl backend push dev", "foctl sites deploy dev"
+const TARGET_COMMANDS = ['backend', 'sites'];
+const targetNames = config => [...new Set(Object.keys((config && config.targets) || {}).concat([DEFAULT_TARGET], config && config.staging ? ['staging'] : []))];
 
-// that target, or null (unknown targets are reported by the command itself)
+// the word after "<command> <action>" when it names one of the project's targets
+const positionalTarget = (config, argv = {}) => {
+    const words = (argv._ || []).slice(2).map(String);
+    if (!config || !TARGET_COMMANDS.includes(words[0]) || words[2] === undefined) return null;
+    return targetNames(config).includes(words[2]) ? words[2] : null;
+};
+
+// the target this run names: --to/--from, a target word, or local for "backend dev"; null when none is named
+const selectedTargetName = (argv = {}, config = null) => argv.to || argv.from || positionalTarget(config, argv)
+    || (argv._ && argv._[2] === 'backend' && argv._[3] === 'dev' ? 'local' : null);
+
+// that target, else live (whose env and address a command without one uses); null for an unknown name
 const selectedTarget = (config, argv = {}) => {
-    const name = config && selectedTargetName(argv);
-    if (!name) return null;
-    try { return target(config, String(name)); } catch (e) { return null; }
+    if (!config) return null;
+    try { return target(config, String(selectedTargetName(argv, config) || DEFAULT_TARGET)); } catch (e) { return null; }
 };
 
 // the environment this run talks to: the named target's env, else the project's env (null = the config default)
@@ -93,7 +104,7 @@ const backendDir = config => path.join(config.root, config.backend || 'backend')
 // org/app for a command run inside a project when none was named: the --to target, else live
 const instanceFromProject = (config, argv = {}) => {
     if (!config) return null;
-    const chosen = target(config, String(selectedTargetName(argv) || DEFAULT_TARGET));
+    const chosen = target(config, String(selectedTargetName(argv, config) || DEFAULT_TARGET));
     return { organisation: chosen.organisation, appName: chosen.appName };
 };
 
@@ -119,4 +130,4 @@ const deploymentHost = (deployments, name) => {
     return host;
 };
 
-module.exports = { FILE, DEFAULT_TARGET, SITE_KEYS, findRoot, read, write, validate, target, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };
+module.exports = { FILE, DEFAULT_TARGET, TARGET_COMMANDS, SITE_KEYS, targetNames, positionalTarget, findRoot, read, write, validate, target, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };

@@ -219,6 +219,7 @@ test('targets: each carries its env and app; staging falls back to the old key; 
     assert.strictEqual(project.selectedEnv(config, { from: 'staging' }), 'prod');
     assert.strictEqual(project.selectedEnv(config, { _: ['node', 'foctl', 'backend', 'dev'] }), 'local', 'dev defaults to local');
     assert.strictEqual(project.selectedEnv(config, {}), 'prod');
+    assert.strictEqual(project.selectedEnv(config, { _: ['node', 'foctl', 'backend', 'push', 'local'] }), 'local', 'a target word picks the env');
     assert.strictEqual(project.selectedEnv(null, { to: 'local' }), null);
     assert.throws(() => project.write(tmp(), { organisation: 'Acme', app: 'shop', targets: { local: { token: 'x' } } }), /can't hold token/);
 });
