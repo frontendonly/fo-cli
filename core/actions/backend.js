@@ -71,7 +71,9 @@ const loadProject = () => {
     return config;
 };
 
-const snapshotFile = app => utils.getPath(utils.safeSegment(app.organisation), utils.safeSegment(app.appName), 'snapshot.json');
+// a standalone deployment has its own copy of the backend, so its own snapshot
+const snapshotFile = app => utils.getPath(utils.safeSegment(app.organisation), utils.safeSegment(app.appName),
+    app.env ? `snapshot.${utils.safeSegment(app.env)}.json` : 'snapshot.json');
 const readSnapshot = app => utils.readFile(snapshotFile(app), true);
 const saveSnapshot = (app, state, files = null, servicesState = null, sitesState = null) => {
     const file = snapshotFile(app);
