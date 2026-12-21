@@ -30,7 +30,7 @@ something asks first; `--yes` answers yes.
 | `promote` | Makes a DB standby the primary. The old primary isn't demoted, and anything pointing at it isn't changed |
 | `uptime` | The deployment's recent health samples (latency, error rate, CPU, memory, disk) |
 | `diff` | The deployment's build and runtime next to live, and what to do. See [Comparing with live](#comparing-with-live) |
-| `ssh` | An interactive shell through the platform's SSH proxy. Needs Node 22 or newer; `--ssh-host <host>` if the proxy isn't on the API host |
+| `ssh` | An interactive shell through the platform's SSH proxy. Needs Node 22 or newer; connects to `ssh.<platform domain>`; `--ssh-host <host>` to override |
 | `dedupe` | Removes duplicate entries for the same env and type, keeping the live one (or the oldest) |
 | `previews [list\|rm]` | Lists preview environments, or deletes all of them |
 

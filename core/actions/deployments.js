@@ -468,7 +468,7 @@ class Deployments {
     }
 
     // foctl deployments ssh <org> <app> [--deployment env] [--ssh-host host]: interactive shell through the
-    // platform's SSH proxy (port 8020), the same session the dashboard opens
+    // platform's SSH proxy (ssh.<platform domain>), the same session the dashboard opens
     static async ssh(orgAndApp) {
         if (typeof globalThis.WebSocket !== 'function') throw new Error('foctl deployments ssh needs Node 22 or newer');
         if (!process.stdin.isTTY) throw new Error('foctl deployments ssh needs a terminal');
@@ -477,10 +477,12 @@ class Deployments {
         const { token } = await api.sshToken(orgAndApp, { host: deployment.instance.ipAddress, type: typeOf(deployment), env: deployment.envName }) || {};
         if (!token) throw new Error('No SSH session token was issued');
 
-        const host = String(args['ssh-host'] || new URL(require('../env').config.apiHost).hostname);
+        const apiUrl = new URL(require('../env').config.apiHost);
+        const host = String(args['ssh-host'] || `ssh.${apiUrl.hostname.replace(/^api\./, '')}`);
+        const scheme = apiUrl.protocol === 'http:' ? 'ws' : 'wss';
         log.step(`Connecting to ${deployment.envName} (${deployment.instance.ipAddress})...`);
         await new Promise((resolve, reject) => {
-            const ws = new WebSocket(`wss://${host}:8020/ssh/connect?token=${encodeURIComponent(token)}`);
+            const ws = new WebSocket(`${scheme}://${host}/ssh/connect?token=${encodeURIComponent(token)}`);
             const send = msg => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
             const onInput = chunk => send({ type: 'data', data: Buffer.from(chunk).toString('base64') });
             let failure = null;
@@ -504,7 +506,7 @@ class Deployments {
                     ws.close();
                 }
             };
-            ws.onerror = () => { failure = failure || `Could not reach the SSH proxy on ${host}:8020 - pass --ssh-host`; };
+            ws.onerror = () => { failure = failure || `Could not reach the SSH proxy on ${host} - pass --ssh-host`; };
             ws.onclose = finish;
         });
         log.info('SSH session closed');
