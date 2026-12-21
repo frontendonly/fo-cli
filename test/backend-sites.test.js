@@ -30,8 +30,9 @@ test('read reports bad names and bad JSON', () => {
     assert.strictEqual(sites.read(dir).errors.length, 2);
 });
 
-test('fromServer keeps managed keys and known SEO keys, drops empties', () => {
-    assert.deepStrictEqual(sites.fromServer(rawConfig()), { appName: 'Metingle', icon: 'assets/icon.png', seo: { title: 'Meet', indexable: true } });
+test('fromServer keeps every app key, drops platform keys and empties', () => {
+    assert.deepStrictEqual(sites.fromServer(Object.assign(rawConfig(), { key: 'k', stage: 'dev', isProduction: false, blank: '' })),
+        { appName: 'Metingle', icon: 'assets/icon.png', routes: [{ path: '/' }], seo: { title: 'Meet', indexable: true, junk: 1 }, stage: 'dev', isProduction: false });
 });
 
 test('diff lists changed keys, null for a site the server lacks', () => {
@@ -49,14 +50,24 @@ test('payload sends identity plus changed keys, sections laid over the server', 
     assert.deepStrictEqual(out, { organisation: 'Bezynet', name: 'mitto', seo: { title: 'Meet', description: '', indexable: false, junk: 1 } });
 });
 
-test('check flags unknown keys, unknown sites and non-boolean indexable', () => {
+test('check flags platform keys, unknown sites and non-boolean indexable; app keys are free', () => {
     const dir = tmp();
-    put(dir, 'metingle.json', { appName: 'M', routes: [], seo: { title: 'x', keywords: 'a', indexable: 'yes' } });
+    put(dir, 'metingle.json', { appName: 'M', key: 'x', anything: { a: 1 }, seo: { title: 'x', keywords: 'a', indexable: 'yes' } });
     put(dir, 'ghost.json', {});
     put(dir, 'metingle.qa.json', {});
     const result = sites.check(dir, ['metingle'], ['dev', 'live']);
-    assert.strictEqual(result.errors.length, 4);
+    assert.deepStrictEqual(result.errors, ['sites/ghost.json: ghost is not a site in fo.project.json (sites: metingle)',
+        'sites/metingle.json: key is set by the platform, leave it out', 'sites/metingle.json: seo.indexable must be true or false']);
     assert.deepStrictEqual(result.warnings, ['sites/metingle.qa.json: no "qa" target in fo.project.json']);
+});
+
+test('write keeps a site with a <site>.json to the keys its files list', () => {
+    const dir = tmp();
+    put(dir, 'metingle.json', { appName: 'Old' });
+    put(dir, 'metingle.live.json', { stage: 'dev' });
+    sites.write(dir, { metingle: { appName: 'Metingle', stage: 'prod', pages: [1] }, fresh: { appName: 'F', pages: [1] } }, 'live');
+    const read = file => JSON.parse(fs.readFileSync(path.join(dir, 'sites', file), 'utf8'));
+    assert.deepStrictEqual([read('metingle.json'), read('metingle.live.json'), read('fresh.json')], [{ appName: 'Metingle' }, { stage: 'prod' }, { appName: 'F', pages: [1] }]);
 });
 
 test('write keeps target-placed keys in the target file', () => {

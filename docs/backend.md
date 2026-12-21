@@ -25,8 +25,8 @@ with its code, and be tried on a staging copy of the app before going live. No l
     events/topics.json     topics the app owns: { "<name>": { acl, mode } }; members go in topics.<target>.json
     kafka/                 connectors.json, subscriptions.json ("<connector>/<topic>"), config.json (limits)
     email/                 config.json (provider), routing.json (inbound forwarding)
-    sites/<site>.json      a site's SEO config: appName, icon, lang, seo { title, description, ogImage, canonical,
-                           indexable, twitterCard, robotsExtra, structuredData }; per target in <site>.<target>.json
+    sites/<site>.json      a site's config.json values, any key the app uses except organisation, name and key (set by
+                           the platform); pull keeps to the keys these files list; per target in <site>.<target>.json
 ```
 
 The `scheduler/`, `events/`, `kafka/`, `email/` and `sites/` files are optional: a part with no file is left alone on the
@@ -135,7 +135,8 @@ without a target uses `live`'s environment and address.
 
 A target may also set `apiHost` (and `origin`) to its server's address, which then wins over its environment's; it
 must be `http(s)://`. A target's `deployment` also answers foctl's "Select Environment" question (`--appEnv`), so
-`foctl sites deploy dev` uploads to the deployment `dev` names without asking. Keys and sessions stay in `~/.foctl` (the environment's), never in `fo.project.json`.
+`foctl sites deploy dev` uploads to the deployment `dev` names without asking. A standalone deployment keeps its own copy
+of each site, so `sites/` is read from and pushed to that deployment, not the platform's copy. Keys and sessions stay in `~/.foctl` (the environment's), never in `fo.project.json`.
 
 A project without `targets` keeps working: `live` is the app and `staging` the `"staging"` key, both in `"env"`.
 

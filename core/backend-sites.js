@@ -1,12 +1,11 @@
-// backend/sites/<site>.json (+ <site>.<target>.json): the SEO part of each site's config.json, no network
+// backend/sites/<site>.json (+ <site>.<target>.json): each site's config.json values, no network
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const FOLDER = 'sites';
-// config.json keys backend/ may manage; appName is the site's display name (og:site_name), not the platform app
-const CONFIG_KEYS = ['appName', 'icon', 'lang', 'seo'];
-const SEO_KEYS = ['title', 'description', 'ogImage', 'canonical', 'indexable', 'twitterCard', 'robotsExtra', 'structuredData'];
+// set by the platform on every save; every other config.json key is the app's own
+const RESERVED_KEYS = ['organisation', 'name', 'key'];
 const FILE_NAME = /^([a-z0-9][a-z0-9_-]*)(?:\.([A-Za-z0-9_-]+))?\.json$/;
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -47,13 +46,14 @@ const read = dir => {
 const forTarget = (local, target) => Object.fromEntries(Object.entries(local.sites).map(([name, site]) =>
     [name, merge(site.shared || {}, target ? site.targets[target] : null)]));
 
-/** the managed part of a site's config.json; empty values left out */
+const isEmpty = value => value === undefined || value === null || value === '';
+
+/** a site's config.json without the platform's keys; empty values left out */
 const fromServer = config => {
     const out = {};
-    CONFIG_KEYS.forEach(key => {
-        let value = (config || {})[key];
-        if (key === 'seo' && isObject(value)) value = Object.fromEntries(SEO_KEYS.filter(k => k in value && value[k] !== '' && value[k] !== null).map(k => [k, value[k]]));
-        if (value === undefined || value === null || value === '' || (isObject(value) && !Object.keys(value).length)) return;
+    Object.entries(config || {}).filter(([key]) => !RESERVED_KEYS.includes(key)).forEach(([key, value]) => {
+        if (isObject(value)) value = Object.fromEntries(Object.entries(value).filter(([, v]) => !isEmpty(v)));
+        if (isEmpty(value) || (isObject(value) && !Object.keys(value).length)) return;
         out[key] = value;
     });
     return out;
@@ -83,11 +83,10 @@ const check = (dir, projectSites = [], targets = []) => {
     const warnings = [];
     const checkValues = (rel, values) => {
         if (!isObject(values)) return errors.push(`${rel}: must be an object`);
-        Object.keys(values).filter(key => !CONFIG_KEYS.includes(key))
-            .forEach(key => errors.push(`${rel}: ${key} is not a site setting backend/ manages (${CONFIG_KEYS.join(', ')})`));
+        Object.keys(values).filter(key => RESERVED_KEYS.includes(key))
+            .forEach(key => errors.push(`${rel}: ${key} is set by the platform, leave it out`));
         if (values.seo !== undefined) {
             if (!isObject(values.seo)) errors.push(`${rel}: seo must be an object`);
-            else Object.keys(values.seo).filter(key => !SEO_KEYS.includes(key)).forEach(key => errors.push(`${rel}: seo.${key} is not an SEO setting (${SEO_KEYS.join(', ')})`));
             if (isObject(values.seo) && values.seo.indexable !== undefined && typeof values.seo.indexable !== 'boolean') errors.push(`${rel}: seo.indexable must be true or false`);
         }
     };
@@ -107,11 +106,16 @@ const writeJson = (file, value) => {
     fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 };
 
-/** pull: each site's server values; keys (or seo.<key>) already in <site>.<target>.json stay there */
+/** pull: each site's server values; a site with a <site>.json keeps to the keys its files list; keys in <site>.<target>.json stay there */
 const write = (dir, server, target) => {
     const local = read(dir);
     Object.entries(server).forEach(([name, config]) => {
-        const targetFile = target ? (local.sites[name] || { targets: {} }).targets[target] : null;
+        const site = local.sites[name];
+        const targetFile = target && site ? site.targets[target] : null;
+        if (site && site.shared) {
+            const listed = new Set([site.shared || {}].concat(Object.values(site.targets)).flatMap(Object.keys));
+            config = Object.fromEntries(Object.entries(config).filter(([key]) => listed.has(key)));
+        }
         const shared = {};
         const over = {};
         Object.entries(config).forEach(([key, value]) => {
@@ -143,4 +147,4 @@ const conflicts = (changes, snapshot, server) => Object.entries(changes || {})
 const summary = changes => Object.entries(changes || {}).map(([name, keys]) =>
     `Site ${name}: ${keys === null ? 'not on the server - deploy it first (foctl sites deploy)' : keys.length ? keys.join(', ') : 'match'}`);
 
-module.exports = { FOLDER, CONFIG_KEYS, SEO_KEYS, read, forTarget, fromServer, diff, hasChanges, payload, check, write, fingerprint, conflicts, summary, fileOf };
+module.exports = { FOLDER, RESERVED_KEYS, read, forTarget, fromServer, diff, hasChanges, payload, check, write, fingerprint, conflicts, summary, fileOf };

@@ -13,7 +13,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // the app's user_db row; its id is what a metadata.deployments write targets
 async function loadApp(orgAndApp) {
     const records = await fetch([{ organisation: orgAndApp.organisation, db_name: orgAndApp.appName }], { tableName: 'user_db' });
-    const record = (records || [])[0];
+    // the fetch can return other apps' rows too
+    const record = (records || []).find(r => r.db_name === orgAndApp.appName && (!r.organisation || r.organisation === orgAndApp.organisation));
     if (!record) throw new Error(`Application ${orgAndApp.appName} not found in ${orgAndApp.organisation}`);
     const deployments = ((record.metadata || {}).deployments || []).filter(Boolean);
     deployments.forEach(d => { d.instance = d.instance || {}; });
