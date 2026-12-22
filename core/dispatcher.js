@@ -40,4 +40,10 @@ const resolveHandler = (cmd, otherArgs) => {
     return { fn, methodName, invalid, path, namespace: isClass(node) ? node : null, otherArgs: otherArgs.slice(consumed) };
 };
 
-module.exports = { KNOWN_COMMANDS, isClass, listActions, resolveHandler };
+// "<org> <app>" lead the words unless the first is one of the action's own verbs (withInstance.verbs)
+const leadsWithInstance = (cmd, methodName, words) => {
+    const verbs = ((cmd.withInstance || {}).verbs || {})[methodName] || [];
+    return !(words.length && verbs.includes(String(words[0])));
+};
+
+module.exports = { KNOWN_COMMANDS, isClass, listActions, resolveHandler, leadsWithInstance };

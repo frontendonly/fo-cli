@@ -9,7 +9,7 @@ let targetWord = null;
 try { targetWord = project.positionalTarget(project.read(), env.args); } catch (e) {}
 let otherArgs = env.args._.splice(3);
 const scriptPath = `./core/actions/${commandName}`;
-const { KNOWN_COMMANDS: knownCommands, listActions, resolveHandler } = require('./core/dispatcher');
+const { KNOWN_COMMANDS: knownCommands, listActions, resolveHandler, leadsWithInstance } = require('./core/dispatcher');
 
 const printCommandList = (title, commands) => {
     log.plain();
@@ -58,7 +58,7 @@ const main = async () => {
         let orgAndApp = null;
         if (cmd.withInstance) {
             if (!cmd.withInstance.skip.includes(methodName)) {
-                let instance = { organisation: otherArgs.shift(), appName: otherArgs.shift() };
+                let instance = leadsWithInstance(cmd, methodName, otherArgs) ? { organisation: otherArgs.shift(), appName: otherArgs.shift() } : {};
                 if (!instance.organisation && env.args.organisation === undefined) {
                     const fromProject = project.instanceFromProject(project.read(), env.args);
                     if (fromProject) {

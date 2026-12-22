@@ -70,3 +70,18 @@ test('deployments: a target picks its own app\'s deployment, by name or host', (
     assert.deepStrictEqual(targetDeployments([prod, staging], { organisation: 'Acme', appName: 'other' }, live), [], 'another app keeps the picker');
     assert.deepStrictEqual(targetDeployments([prod, staging], shop, null), []);
 });
+
+test('an action verb is not read as the organisation', () => {
+    const { leadsWithInstance } = require('../core/dispatcher');
+    const Deployments = require('../core/actions/deployments');
+    assert.strictEqual(leadsWithInstance(Deployments, 'domain', ['attach', 'www.example.com']), false);
+    assert.strictEqual(leadsWithInstance(Deployments, 'power', ['reboot']), false);
+    assert.strictEqual(leadsWithInstance(Deployments, 'domain', ['Acme', 'shop', 'attach', 'www.example.com']), true);
+    assert.strictEqual(leadsWithInstance(Deployments, 'ssh', ['Acme', 'shop']), true);
+    assert.strictEqual(leadsWithInstance(Deployments, 'domain', []), true);
+});
+
+test('"deployments domain live attach" takes org and app from the project', () => {
+    const result = run(prodOnly, 'deployments', 'domain', 'live', 'attach');
+    assert.match(result.out, /Using Acme\/shop from fo\.project\.json/);
+});

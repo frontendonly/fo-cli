@@ -10,6 +10,7 @@ const { loadApp, loadDeployments, pickFrom, pickDeployment, deploymentRequest, w
 const STATELESS_TYPES = ['FULL', 'APIS', 'WS', 'CONSOLE', 'SOCKET-ADMIN', 'AI', 'IDP', 'CUSTOM_APP'];
 const REPLICA_TYPE = { REDIS: 'REDIS_REPLICA', DB: 'DB_REPLICA' };
 const POWER_ACTIONS = ['reboot', 'power_cycle', 'shutdown', 'power_off', 'power_on'];
+const SWITCHOVER_STEPS = ['start', 'status', 'promote', 'cancel'];
 // a followed switch-over is advanced this often, as the dashboard does
 const SWITCH_OVER_POLL_MS = 10000;
 // a deploy-all run creates these first, so what depends on them finds them up
@@ -117,6 +118,10 @@ class Deployments {
         action: {
             list: false, update: false, deploy: false, remove: false, sync: false, domain: false, resize: false,
             power: false, standby: false, promote: false, uptime: false, ssh: false, dedupe: false, previews: false, diff: false
+        },
+        verbs: {
+            domain: ['attach', 'status'], power: POWER_ACTIONS, addon: ['add', 'remove'],
+            switchover: SWITCHOVER_STEPS, previews: ['list', 'rm']
         }
     };
 
@@ -232,8 +237,7 @@ class Deployments {
     // A new server for a live stateless deployment, traffic moved once it's healthy, the old one removed after the drain
     // (the core's SwitchOver). Waits and follows the steps unless --no-wait; when done, the entry gets the new server.
     static async switchover(orgAndApp, step = 'start') {
-        const steps = ['start', 'status', 'promote', 'cancel'];
-        if (!steps.includes(step)) throw new Error('Usage: foctl deployments switchover <org> <app> [start|status|promote|cancel] [--deployment env] [--canary] [--no-wait]');
+        if (!SWITCHOVER_STEPS.includes(step)) throw new Error('Usage: foctl deployments switchover <org> <app> [start|status|promote|cancel] [--deployment env] [--canary] [--no-wait]');
         const app = await loadApp(orgAndApp);
         const deployment = await pickFrom(app, orgAndApp);
         if (step === 'start') {
