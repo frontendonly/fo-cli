@@ -71,8 +71,8 @@ const target = (config, name = DEFAULT_TARGET) => {
     throw new Error(`Unknown target "${name}" - ${FILE} has ${Object.keys(config.targets || {}).concat(['live']).filter((v, i, a) => a.indexOf(v) === i).join(', ')}`);
 };
 
-// commands whose actions take a target after them: "foctl backend push dev", "foctl sites deploy dev"
-const TARGET_COMMANDS = ['backend', 'sites'];
+// commands whose actions take a target after them: "foctl backend push dev", "foctl deployments ssh live"
+const TARGET_COMMANDS = ['backend', 'sites', 'deployments'];
 const targetNames = config => [...new Set(Object.keys((config && config.targets) || {}).concat([DEFAULT_TARGET], config && config.staging ? ['staging'] : []))];
 
 // the word after "<command> <action>" when it names one of the project's targets

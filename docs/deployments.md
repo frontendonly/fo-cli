@@ -10,6 +10,10 @@ Pick a deployment with `--deployment <env>`. When an env has several deployments
 REDIS), add `--type <type>`. With only one deployment, it's used without asking. Every command that changes
 something asks first; `--yes` answers yes.
 
+Inside a project, a target from `fo.project.json` can stand in for `<org> <app>`: `foctl deployments ssh live` uses
+the target's app and picks the deployment its `"deployment"` names (an env name or host). With no target word the
+`live` target is used. `--deployment` still wins, and naming another org and app ignores the target.
+
 ## Commands
 
 | Method | What it does |

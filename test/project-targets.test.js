@@ -13,9 +13,11 @@ const config = { organisation: 'Acme', app: 'shop', targets: {
 } };
 const argv = (...words) => ({ _: ['node', 'foctl', ...words] });
 
-test('a target word after "<command> <action>" names the target, for backend and sites only', () => {
+test('a target word after "<command> <action>" names the target, for backend, sites and deployments only', () => {
     assert.strictEqual(project.positionalTarget(config, argv('backend', 'push', 'dev')), 'dev');
     assert.strictEqual(project.positionalTarget(config, argv('sites', 'deploy', 'live')), 'live');
+    assert.strictEqual(project.positionalTarget(config, argv('deployments', 'ssh', 'live')), 'live');
+    assert.strictEqual(project.positionalTarget(config, argv('deployments', 'ssh', 'Acme', 'shop')), null, 'an org name is not a target');
     assert.strictEqual(project.positionalTarget(config, argv('backend', 'push', 'qa')), null, 'not a target');
     assert.strictEqual(project.positionalTarget(config, argv('backend', 'dev')), null, '"backend dev" is the action, not a target');
     assert.strictEqual(project.positionalTarget(config, argv('vars', 'set', 'dev')), null, 'other commands keep their words');
@@ -54,4 +56,17 @@ test('a target word and a different --to are refused', () => {
     const result = run(prodOnly, 'backend', 'push', 'dev', '--to', 'live');
     assert.strictEqual(result.code, 1);
     assert.match(result.out, /Two targets given: "dev" and --to live/);
+});
+
+test('deployments: a target picks its own app\'s deployment, by name or host', () => {
+    const { targetDeployments } = require('../core/deployments-api');
+    const prod = { envName: 'prod', instance: { id: 1, domains: [{ name: 'abc.bezynet.com' }] } };
+    const staging = { envName: 'staging', instance: { id: 2, domains: [{ name: 'def.bezynet.com' }] } };
+    const shop = { organisation: 'Acme', appName: 'shop' };
+    const live = project.target(config, 'live');
+    assert.deepStrictEqual(targetDeployments([prod, staging], shop, live), [prod]);
+    assert.deepStrictEqual(targetDeployments([prod, staging], shop, Object.assign({}, live, { deployment: 'def.bezynet.com' })), [staging]);
+    assert.deepStrictEqual(targetDeployments([prod, staging], shop, project.target(config, 'dev')), [], '"default" is not a deployment');
+    assert.deepStrictEqual(targetDeployments([prod, staging], { organisation: 'Acme', appName: 'other' }, live), [], 'another app keeps the picker');
+    assert.deepStrictEqual(targetDeployments([prod, staging], shop, null), []);
 });

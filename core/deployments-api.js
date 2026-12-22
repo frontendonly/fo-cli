@@ -27,6 +27,18 @@ async function loadDeployments(orgAndApp, all = false) {
 }
 
 // --deployment <envName> picks one (--type when an env has several); a single deployment is used as-is; otherwise ask
+// the deployments a fo.project.json target names (its "deployment": a name or host), for that target's own app
+function targetDeployments(deployments, orgAndApp, chosen) {
+    if (chosen === undefined) {
+        const project = require('./project');
+        try { chosen = project.selectedTarget(project.read(), args); } catch (e) { chosen = null; }
+    }
+    if (!chosen || chosen.deployment === undefined || chosen.deployment === false) return [];
+    if (chosen.organisation !== orgAndApp.organisation || chosen.appName !== orgAndApp.appName) return [];
+    const wanted = String(chosen.deployment);
+    return deployments.filter(d => d.envName === wanted || ((d.instance && d.instance.domains) || []).some(dm => dm && dm.name === wanted));
+}
+
 async function pickFrom(app, orgAndApp, { all = false } = {}) {
     const deployments = app.deployments.filter(d => all || isLive(d));
     if (!deployments.length) throw new Error(`${orgAndApp.appName} has no ${all ? '' : 'running '}deployments`);
@@ -37,6 +49,9 @@ async function pickFrom(app, orgAndApp, { all = false } = {}) {
         if (matches.length > 1) throw new Error(`${args.deployment} has several deployments (${matches.map(label).join(', ')}) - pass --type`);
         return matches[0];
     }
+    const fromTarget = targetDeployments(deployments, orgAndApp);
+    if (fromTarget.length === 1) return fromTarget[0];
+    if (fromTarget.length) deployments.splice(0, deployments.length, ...fromTarget);
     if (deployments.length === 1) return deployments[0];
     const { deployment } = await prompt({
         type: 'list',
@@ -220,7 +235,7 @@ function sshToken(orgAndApp, data) {
 const when = t => t ? new Date(t * (t > 1e12 ? 1 : 1000)).toLocaleString() : 'never';
 
 module.exports = {
-    loadApp, loadDeployments, pickFrom, pickDeployment, deploymentRequest, writeDeployments, entryConditions,
+    loadApp, loadDeployments, pickFrom, pickDeployment, targetDeployments, deploymentRequest, writeDeployments, entryConditions,
     stripGeneratedConfig, instanceInfo, waitForAction, waitForHealth, provision, dropInstance, pointDomain,
     domainStatus, sizes, uptime, sshToken, providerOf, isLive, when, unwrap, switchOver, SWITCH_OVER_PROVIDERS, sleep
 };
