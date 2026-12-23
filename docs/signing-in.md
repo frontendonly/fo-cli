@@ -4,8 +4,8 @@
 foctl login
 ```
 
-Signs in to the active environment (`~/.foctl/.env` `default`, or a project target's with `--to <target>`; see
-[Targets](backend.md#targets-and-testing-locally)). It asks for your email and password unless it finds them:
+Signs in to the active environment (`--env <name>` on any command, else a project target's with `--to <target>`, else
+`~/.foctl/.env` `default`; see [Targets](backend.md#targets-and-testing-locally)). It asks for your email and password unless it finds them:
 
 1. `--email` / `--password` flags (`--password` warns: it ends up in shell history),
 2. `FOCTL_EMAIL` / `FOCTL_PASSWORD` environment variables,

@@ -229,3 +229,23 @@ test('rm points at the uninstall command', async () => {
     try { await Node.rm(ID); } finally { console.log = log; }
     assert.match(out.join('\n'), /sudo fo-node uninstall/);
 });
+
+test('login checks the token against core-logs and reports a refusal as an admin-access problem', async () => {
+    reset({ json: false });
+    const err = console.error;
+    const errors = [];
+    console.error = (...a) => errors.push(a.join(' '));
+    try {
+        await quiet(() => Node.login());
+        assert.deepStrictEqual(calls.map(c => c.route), ['/v2/core-logs']);
+        assert.strictEqual(process.exitCode, undefined);
+        replies['GET /v2/core-logs'] = () => { throw { message: 'Sign in through the IdP as a console admin (manage:core)' }; };
+        await quiet(() => Node.login());
+        assert.strictEqual(process.exitCode, 1);
+        assert.match(errors.join('\n'), /refused this IdP token for admin commands: Sign in through the IdP/);
+        assert.doesNotMatch(errors.join('\n'), /node access/);
+    } finally {
+        console.error = err;
+        process.exitCode = undefined;
+    }
+});

@@ -182,12 +182,13 @@ class Node {
     // foctl node login: sign in through the IdP in the browser (once per environment; refreshed after that)
     static async login() {
         await idp.login();
+        // the lightest admin route: proves the core accepts this token (same check as every IdP admin command)
         try {
-            const nodes = unwrap(await httpClient('GET', '/v2/nodes')).nodes || [];
-            log.success(`Signed in through the IdP - ${nodes.length} node(s) visible`);
+            await httpClient('GET', '/v2/core-logs');
+            log.success('Signed in through the IdP - the core accepts this sign-in for admin commands');
         } catch (err) {
             process.exitCode = 1;
-            log.error(`Signed in, but the core refused node access: ${(err && err.message) || err}`);
+            log.error(`Signed in, but the core refused this IdP token for admin commands: ${(err && err.message) || err}`);
         }
     }
 

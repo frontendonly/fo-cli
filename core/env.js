@@ -33,8 +33,14 @@ try {
 } catch (e) {
     if (/must be an http/.test(e.message)) throw e;
 }
+// --env <name> wins everywhere when it names a configured environment (buckets also takes --env <file>, config set --env.<key>=<value>)
+const flagValue = typeof args.env === 'string' ? args.env : '';
+const flagEnv = flagValue && flagValue !== 'default' && envVars && typeof envVars[flagValue] === 'object' ? flagValue : null;
+if (flagValue && !flagEnv && /^[\w-]+$/.test(flagValue)) {
+    console.error(`⚠ "${flagValue}" isn't a configured environment (${Object.keys(envVars || {}).filter(k => k !== 'default').join(', ') || 'none'}), using the default`);
+}
 if (envVars) {
-    const name = projectEnv || envVars.default || Envs.env;
+    const name = flagEnv || projectEnv || envVars.default || Envs.env;
     if (projectEnv && (projectEnv === 'default' || !envVars[projectEnv] || typeof envVars[projectEnv] !== 'object')) {
         throw new Error(`This project's target uses environment "${projectEnv}", which isn't in ${getConfigPath(envPath)} (env is a foctl environment such as ${Object.keys(envVars).filter(k => k !== 'default').join(', ')}; put a deployment's name in "deployment")`);
     }

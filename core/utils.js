@@ -20,17 +20,17 @@ const readOverride = () => {
     }
 };
 
-// fo.project.json's env, else the config's default, else prod
+// --env <configured name>, else fo.project.json's env, else the config's default, else prod (same order as env.js)
 const resolveEnvName = configRoot => {
+    const argv = require('minimist')(process.argv);
+    let config = null;
+    try { config = JSON.parse(fs.readFileSync(path.join(configRoot, '.env'), 'utf-8')); } catch (e) {}
+    if (typeof argv.env === 'string' && argv.env !== 'default' && config && typeof config[argv.env] === 'object') return argv.env;
     try {
-        const projectEnv = project.selectedEnv(project.read(), require('minimist')(process.argv));
+        const projectEnv = project.selectedEnv(project.read(), argv);
         if (projectEnv) return projectEnv;
     } catch (e) {}
-    try {
-        return JSON.parse(fs.readFileSync(path.join(configRoot, '.env'), 'utf-8')).default || 'prod';
-    } catch (e) {
-        return 'prod';
-    }
+    return (config && config.default) || 'prod';
 };
 
 // where config (.env) and data live: an override, a not-yet-migrated ./.focli, or ~/.foctl (config) + ~/.foctl/<env> (data)

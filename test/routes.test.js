@@ -7,6 +7,9 @@ const path = require('path');
 
 const specUrl = `${(process.env.FOCTL_DOCS_URL || 'https://docs.frontendonly.com').replace(/\/$/, '')}/apis/spec.json`;
 
+// platform-admin routes the core marks internal (kept out of the published docs on purpose)
+const INTERNAL = ['GET /v2/core-logs', 'GET /v2/core-logs/entries'];
+
 const sourceFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
     return entry.isDirectory() ? sourceFiles(full) : (entry.name.endsWith('.js') ? [full] : []);
@@ -50,6 +53,7 @@ test('every fo-cli API call is in the published route list', async t => {
     if (!spec) return t.skip(`could not fetch ${specUrl}`);
     const routes = spec.groups.flatMap(group => group.routes);
     const missing = calls().filter(({ method, path: callPath }) => {
+        if (INTERNAL.includes(`${method} ${callPath}`)) return false;
         const concrete = callPath.replace(/\$\{[^}]+\}/g, 'x');
         return !routes.some(route => matches(route, method, concrete));
     });
