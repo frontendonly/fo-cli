@@ -56,6 +56,10 @@ exports.setAuthorization = (httpRequest, token) => {
     httpRequest.headers['Authorization'] = `Bearer ${token}`;
 }
 
+const httpErrorMessage = (status, statusText) => status === 413
+    ? 'HTTP 413 Request Entity Too Large: the upload is bigger than the server or its proxy accepts (nginx client_max_body_size)'
+    : `HTTP ${status}${statusText ? ' ' + statusText : ''}`;
+
 exports.httpClient = httpRequest => new Promise((resolve, reject) => {
     let isUpload = false;
     if (httpRequest.data && httpRequest.data.formData){
@@ -78,7 +82,9 @@ exports.httpClient = httpRequest => new Promise((resolve, reject) => {
     }, err => {
         if (isUpload) log.progressEnd();
         if (err.response) {
-            reject(err.response.data || { message: 'Error performing request, please try again' });
+            const { status, statusText, data } = err.response;
+            // proxies (e.g. nginx 413) answer with HTML, not the API's JSON
+            reject(data && typeof data === 'object' && data.message ? data : { ...(typeof data === 'object' ? data : {}), status, message: httpErrorMessage(status, statusText) });
         } else if (err.request) {
             reject({ message: `No response received from server, please check your connection and try again (${err.code || err.message})` });
         } else {

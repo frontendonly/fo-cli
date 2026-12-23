@@ -139,12 +139,17 @@ class Sites {
             .forEach(([key, value]) => { if (args[key] === undefined) args[key] = value; });
         const siteObject = getSitesInfo(orgAndApp, null, name);
         const answers = await uploadQuestions(siteObject.version);
-        const handleResponse = res => {
-            log.plain(res.message);
-            if (answers.compress) {
-                // cleanup by removing the compressed file
-                fs.unlinkSync(answers.filePath);
-            }
+        const cleanup = () => {
+            if (answers.compress && fs.existsSync(answers.filePath)) fs.unlinkSync(answers.filePath);
+        };
+        const onDeployed = res => {
+            cleanup();
+            log.success(`${name} ${answers.version} deployed${res && res.message ? `: ${res.message}` : ''}`);
+        };
+        const onFailed = err => {
+            cleanup();
+            log.error(`Deploy of ${name} ${answers.version} failed: ${(err && err.message) || err || 'no response'}`);
+            process.exitCode = 1;
         };
 
         const upload = () => {
@@ -167,8 +172,8 @@ class Sites {
             };
 
             httpClient('POST', '/sites/file/upload', payLoad, orgAndApp).then(
-                handleResponse,
-                handleResponse
+                onDeployed,
+                onFailed
             );
         }
 
