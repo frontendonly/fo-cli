@@ -169,32 +169,34 @@ class Apps {
     }
 
     static async info(orgAndApp) {
-        const response = await httpClient('GET', '/application/info', null, orgAndApp)
-            .catch(log.fail);
-
-        const _cbreakDown = (obj, space = '           ') => Object.keys(obj).map(k => {
-            const v = (obj[k]);
-            if (typeof v == 'object') {
-                const tblObj = v.tables.reduce((accum, tb) => (accum[tb.name] = tb.size, accum), {});
-                return `${space}${k}    ${sizeConversion(v.totalSize)}\n${space} Breakdown\n${_cbreakDown(tblObj, space + '   ')}`;
-            }
-            return `${space}${k}\t${utils.sizeConversion(v)}`;
-        }).join('\n');
-
-        if (response) {
-            const output = ['\n',
-                `> APP_KEY\t${response.apiKey}`,
-                `> Paid\t{response.isFree ? 'Yes': 'No'}`,
-                `> FreePlan\t${response.isFree ? 'Yes' : 'No'}`,
-                '> Usage',
-                `   > apis\t${response.info.api.used} of ${response.info.api.limit}`,
-                `   > storage    ${sizeConversion(response.info.storage.used)} of ${sizeConversion(response.info.storage.limit)}`,
-                `       Breakdown`,
-                `${_cbreakDown(response.storageBreakdown)}`,
-                `> email\t${response.info.emails.used} of ${response.info.emails.limit}`
-            ]
-            log.plain(output.join('\n'));
-        }
+        const response = await httpClient('GET', '/application/info', null, orgAndApp);
+        if (!response) throw new Error('No application info returned');
+        const size = v => utils.sizeConversion(Number(v) || 0);
+        const SIZES = ['disk'];
+        const quota = (type, q) => {
+            const unlimited = q.limit === -1 || q.limit === 'unlimited';
+            const fmt = SIZES.includes(type) ? size : v => v;
+            return `   ${type.padEnd(14)}${fmt(q.used || 0)} of ${unlimited ? 'unlimited' : fmt(q.limit || 0)}`;
+        };
+        const storage = Object.entries(response.storageBreakdown || {}).map(([k, v]) => (v && typeof v === 'object')
+            ? `   ${k.padEnd(14)}${size(v.totalSize)}\n` + (v.tables || []).map(tb => `     ${String(tb.name).padEnd(12)}${size(tb.size)}`).join('\n')
+            : `   ${k.padEnd(14)}${size(v)}`);
+        const quotas = Object.entries((response.info || {}).config || {}).map(([type, q]) => quota(type, q || {}));
+        const versions = response.versions || {};
+        const date = ms => ms ? new Date(Number(ms)).toISOString().slice(0, 10) : '-';
+        log.plain([
+            '',
+            `> APP_KEY       ${response.apiKey || '-'}`,
+            `> App version   ${versions.app || '-'} (core ${versions.core || '-'})`,
+            `> Published     ${response.published ? 'Yes' : 'No'}`,
+            `> Plan          ${response.isFree ? 'Free' : 'Paid plan'}${response.paid ? '' : ' (unpaid)'}`,
+            `> Period        ${date((response.info || {}).start_date)} to ${date((response.info || {}).end_date)}`,
+            '> Usage',
+            ...quotas,
+            '> Storage',
+            ...storage,
+            ''
+        ].join('\n'));
     }
 
     static async conf(orgAndApp) {

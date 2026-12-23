@@ -69,6 +69,21 @@ exports.prompt = async questions => {
     }
     return inquirer.prompt(ask, answers);
 };
+// the core's current deployment list (the copy saved by "foctl app load" goes stale); the saved one when offline
+const freshDeployments = async (foJson, cmdData) => {
+    const app = (foJson[cmdData.organisation].apps || {})[cmdData.appName] || {};
+    const saved = app.metadata?.deployments || [];
+    try {
+        const deployments = await require('./deployments-api').loadDeployments(cmdData, true);
+        app.metadata = Object.assign(app.metadata || {}, { deployments });
+        require('./utils').foJson.set(foJson);
+        return deployments;
+    } catch (e) {
+        if (saved.length) log.warn(`Could not refresh ${cmdData.appName}'s deployments (${e.message || e}); using the saved list`);
+        return saved;
+    }
+};
+
 /**
  * 
  * @param {*} foJson 
@@ -119,13 +134,13 @@ exports.orgAndAppQuest = async (skipApp, cmdData) => {
         }
     }
 
-    const app = (foJson[cmdData.organisation].apps || {})[cmdData.appName];
-    const deployments = app?.metadata?.deployments || [];
+    const deployments = await freshDeployments(foJson, cmdData);
     if (deployments.length) {
         const envs = { default: null };
         for (const deployment of deployments) {
-            if (deployment.standalone && deployment.instance && deployment.instance.id) {
-                envs[deployment.envName] = deployment.instance.domains[0].name;
+            const host = ((deployment.instance || {}).domains || [])[0]?.name;
+            if (deployment.standalone && deployment.instance && deployment.instance.id && host) {
+                envs[deployment.envName] = host;
             }
         }
 
