@@ -1,5 +1,5 @@
 // Command resolution, kept separate from index.js so it can be tested without running a command.
-const KNOWN_COMMANDS = ['app', 'api', 'auth', 'backend', 'buckets', 'config', 'controllers', 'db', 'deployments', 'details', 'doctor', 'editor', 'init', 'jobs', 'kbs', 'login', 'logs', 'migrate', 'new', 'node', 'org', 'serve', 'sites', 'vars'];
+const KNOWN_COMMANDS = ['app', 'api', 'auth', 'backend', 'buckets', 'config', 'controllers', 'db', 'deployments', 'details', 'doctor', 'editor', 'init', 'jobs', 'kbs', 'login', 'logs', 'migrate', 'mobile', 'new', 'node', 'org', 'serve', 'sites', 'vars'];
 
 // Action modules are either a bare async function (called directly) or an ES class
 // whose static members form a (possibly nested, e.g. db.schema.load_refs) subcommand
@@ -43,7 +43,8 @@ const resolveHandler = (cmd, otherArgs) => {
 // "<org> <app>" lead the words unless the first is one of the action's own verbs (withInstance.verbs)
 const leadsWithInstance = (cmd, methodName, words) => {
     const verbs = ((cmd.withInstance || {}).verbs || {})[methodName] || [];
-    return !(words.length && verbs.includes(String(words[0])));
+    const isVerb = verbs instanceof RegExp ? verbs.test(String(words[0])) : verbs.includes(String(words[0]));
+    return !(words.length && isVerb);
 };
 
 module.exports = { KNOWN_COMMANDS, isClass, listActions, resolveHandler, leadsWithInstance };
