@@ -437,7 +437,7 @@ const check = (dir, { organisation, app } = {}, { php = phpAvailable() } = {}) =
 
     Object.entries(local.hooks).forEach(([name, code]) => {
         const where = `${LAYOUT.hooks}/${name}.hook.php`;
-        if (!SYSTEM_HOOKS.includes(name) && tableNames.length && !tableNames.includes(name)) warnings.push(`${where}: no table ${name} in ${LAYOUT.tables}/`);
+        if (!SYSTEM_HOOKS.includes(name) && tableNames.length && !tableNames.includes(name)) errors.push(`${where}: no table ${name} in ${LAYOUT.tables}/ (hooks belong to a table, or app/users)`);
         if (organisation && app) {
             const className = classPrefix(organisation, app) + name.replace(/[^A-Za-z0-9_]/g, '_');
             if (!new RegExp(`class\\s+${className}\\b`).test(code)) errors.push(`${where}: the class must be named ${className}`);

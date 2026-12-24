@@ -130,4 +130,11 @@ const deploymentHost = (deployments, name) => {
     return host;
 };
 
-module.exports = { FILE, DEFAULT_TARGET, TARGET_COMMANDS, SITE_KEYS, targetNames, positionalTarget, findRoot, read, write, validate, target, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };
+// the app whose key signs an archive: a replica is imported under its source app's key; replicaOf is "app" or "org/app"
+const signer = (config, name) => {
+    const t = target(config, name);
+    const [organisation, appName] = String(t.replicaOf || '').includes('/') ? t.replicaOf.split('/') : [t.organisation, t.replicaOf || t.appName];
+    return { organisation, appName };
+};
+
+module.exports = { FILE, DEFAULT_TARGET, TARGET_COMMANDS, SITE_KEYS, targetNames, positionalTarget, findRoot, read, write, validate, target, signer, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };

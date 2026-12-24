@@ -100,7 +100,7 @@ test('check finds bad tables, migrations, queries and hooks without a server', (
     has(errors, /notes\.hook\.php: the class must be named Acme_shop_notes/);
     assert.ok(!warnings.some(w => /lists columns without/.test(w)), 'a partial column list in a create is fine: the engine keeps the others');
     has(warnings, /table nowhere isn't in database\/tables/);
-    has(warnings, /ghost\.hook\.php: no table ghost/);
+    has(errors, /ghost\.hook\.php: no table ghost/);
 });
 
 test('check accepts the platform\'s own forms: free-form tables, realtime queries, computed roles, its users table, columns added later', () => {
@@ -324,6 +324,13 @@ test('a replica target is imported under its source app\'s key', () => {
     const config = { organisation: 'Acme', app: 'shop', targets: { staging: { env: 'prod', app: 'shop-staging', replicaOf: 'shop' } } };
     assert.strictEqual(project.target(config, 'staging').replicaOf, 'shop');
     assert.strictEqual(project.target(config, 'staging').appName, 'shop-staging');
+    assert.deepStrictEqual(project.signer(config, 'staging'), { organisation: 'Acme', appName: 'shop' });
+    assert.deepStrictEqual(project.signer(config, 'live'), { organisation: 'Acme', appName: 'shop' });
+});
+
+test('a replica of another org\'s app is signed with that org and app', () => {
+    const config = { organisation: 'Acme', app: 'shop', targets: { live: { env: 'prod', replicaOf: 'Base/template' } } };
+    assert.deepStrictEqual(project.signer(config, 'live'), { organisation: 'Base', appName: 'template' });
 });
 
 test('app settings: shared file with per-target overrides, allowlisted, compared as the server fills them, pushed as whole sections', () => {

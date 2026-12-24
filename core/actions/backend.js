@@ -199,12 +199,9 @@ const hasChanges = (changes, opts = {}) => changes.pending.length || changes.que
     || (changes.files || []).length || ((changes.settings || {}).keys || []).length || (opts.prune && (changes.queries.serverOnly.length || changes.routes.serverOnly.length))
     || (changes.services && services.hasChanges(changes.services.changes, opts)) || (changes.sites && sites.hasChanges(changes.sites.changes));
 
-// the app whose key signs an archive: a replica (staging) is imported under its source app's key
-const keyAppName = (config, name) => project.target(config, name).replicaOf || project.target(config, name).appName;
-
 // writes one archive and imports it; returns the importer's result { done, queries, routes, schema }
-const importArchive = async (app, keyApp, files, rootFiles = {}, extraMeta = {}) => {
-    const meta = Object.assign({ self: promote.selfKey(app.organisation, keyApp), directories: backend.archiveDirectories(files) }, extraMeta);
+const importArchive = async (app, signer, files, rootFiles = {}, extraMeta = {}) => {
+    const meta = Object.assign({ self: promote.selfKey(signer.organisation, signer.appName), directories: backend.archiveDirectories(files) }, extraMeta);
     const zipPath = await Transfer.writeArchive(Transfer.tempZip('backend.zip'), meta, files, rootFiles);
     try {
         return (await Transfer.importApp(app, zipPath)) || {};
@@ -286,7 +283,7 @@ const pushTarget = async (config, name, opts = {}) => {
     const needsImport = changes.pending.length || queriesChanged || routesChanged || changes.files.length || changes.hooks.added.length || changes.hooks.changed.length;
     if (needsImport) {
         log.step(`Importing ${Object.keys(built.files).length} file(s)${built.meta.schemaRequired ? `, schema target ${built.meta.schemaRequired}` : ''}...`);
-        const result = await importArchive(app, keyAppName(config, name), built.files, built.rootFiles, built.meta);
+        const result = await importArchive(app, project.signer(config, name), built.files, built.rootFiles, built.meta);
         assertImported(app, { queries: !!built.rootFiles['storedQuery.json'], routes: !!built.rootFiles['routes.json'], schema: !!built.meta.schemaRequired }, result);
         reportImport(app, result);
     }
@@ -360,9 +357,9 @@ const devPush = async (config, app, dir, rels) => {
     const local = backend.read(dir);
     const done = [];
 
-    const keyApp = keyAppName(config, args.to || 'local');
+    const signer = project.signer(config, args.to || 'local');
     if (plan.files.length) {
-        await importArchive(app, keyApp, backend.archiveSubset(dir, plan.files));
+        await importArchive(app, signer, backend.archiveSubset(dir, plan.files));
         done.push(`${plan.files.length} file(s)`);
     }
     if (plan.migrations.length) {
@@ -370,7 +367,7 @@ const devPush = async (config, app, dir, rels) => {
         if (pending.length) {
             // the migration files and the new target; the database engine applies them
             const files = Object.fromEntries(pending.map(v => [`schema/${v}.json`, { filePath: path.join(dir, backend.LAYOUT.migrations, `${v}.json`) }]));
-            const result = await importArchive(app, keyApp, files, {}, { schemaRequired: pending[pending.length - 1] });
+            const result = await importArchive(app, signer, files, {}, { schemaRequired: pending[pending.length - 1] });
             assertImported(app, { schema: true }, result);
             reportImport(app, result);
             done.push(`migration ${pending.join(', ')}`);
@@ -564,8 +561,8 @@ class Backend {
             log.warn('No --to: the archive\'s queries replace the app\'s whole set when imported');
         }
         const built = backend.pack(dir, local, options);
-        const keyApp = name ? keyAppName(config, name) : config.app;
-        const meta = Object.assign({ self: promote.selfKey(config.organisation, keyApp), directories: backend.archiveDirectories(built.files) }, built.meta);
+        const signer = name ? project.signer(config, name) : { organisation: config.organisation, appName: config.app };
+        const meta = Object.assign({ self: promote.selfKey(signer.organisation, signer.appName), directories: backend.archiveDirectories(built.files) }, built.meta);
         const out = path.resolve(String(args.out || `${config.app}-backend.zip`));
         await Transfer.writeArchive(out, meta, built.files, built.rootFiles);
         log.success(`Wrote ${out}: ${Object.keys(built.files).length} file(s), ${Object.keys(options.queries || {}).length} queries, ${Object.keys(options.routes || {}).length} routes${built.meta.schemaRequired ? `, schema target ${built.meta.schemaRequired}` : ''}`);

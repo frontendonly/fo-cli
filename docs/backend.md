@@ -58,7 +58,7 @@ ref doesn't list. Tables are registered by migrations; the engine's settings and
 ```
 foctl new shop --org Acme --staging shop-staging   # or add fo.project.json to an existing repo
 foctl backend pull                  # the live app -> backend/ (--from staging): everything push sends, see below
-foctl backend check                 # local only: JSON, step types, query tables, extends loops, hook class names,
+foctl backend check                 # local only: JSON, step types, query tables, extends loops, hook class names and tables,
                                     # php -l when PHP is installed, job routes, no secrets in backend/
 foctl backend staging create        # replicate the live app, structure only (no rows, no variables)
 foctl backend diff --to staging     # what a push would change
@@ -75,7 +75,7 @@ replication) and the platform does the rest:
 2. The archive carries hooks, controllers, workflows and templates at their platform paths, every migration as
    `schema/<version>.json`, the stored queries (yours merged over the server's set; `--prune` drops the server's
    others), `routes.json`, and `schemaRequired` = your newest pending migration. A replica (staging) is signed with
-   its source app's key (`replicaOf`).
+   its source app's key (`replicaOf`: `"app"`, or `"org/app"` for an app created from another org's app).
 3. The importer validates the PHP (restricted APIs), writes the files, saves and publishes the queries (`--draft` is
    not available here; use `db query push --draft`), merges and publishes the routes, and raises the app's
    `schemaVersion.required` (forward only, only when the file is there).
