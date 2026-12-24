@@ -36,6 +36,18 @@ test('sites.<name> holds deploy answers, with paths resolved from the project ro
     assert.deepStrictEqual(project.siteNames(null), []);
 });
 
+test('a compressed site without filePath zips to a temp file', () => {
+    const { root, config } = tempProject({
+        organisation: 'Acme', app: 'shop',
+        sites: { admin: { dirPath: 'dist-admin', compress: true }, own: { dirPath: 'dist', compress: true, filePath: 'out.zip' }, plain: { compress: false, dirPath: 'dist' } }
+    });
+    const admin = project.siteDeployDefaults(config, 'admin');
+    assert.strictEqual(path.dirname(admin.filePath), os.tmpdir());
+    assert.match(path.basename(admin.filePath), /^foctl-site-admin-\d+-\d+\.zip$/);
+    assert.strictEqual(project.siteDeployDefaults(config, 'own').filePath, path.join(root, 'out.zip'));
+    assert.strictEqual(project.siteDeployDefaults(config, 'plain').filePath, undefined);
+});
+
 test('an unknown key under sites is refused, naming the allowed ones', () => {
     assert.throws(() => tempProject({ organisation: 'Acme', app: 'shop', sites: { shop: { verison: '1.0.0' } } }),
         /sites\.shop can't have verison - use version/);

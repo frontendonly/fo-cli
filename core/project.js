@@ -1,5 +1,6 @@
 // fo.project.json: which org/app (and staging app) a repo's backend/ belongs to. Committed, so it never holds secrets.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const FILE = 'fo.project.json';
@@ -114,9 +115,13 @@ const siteNames = config => Object.keys((config && config.sites) || {});
 const siteDeployDefaults = (config, name) => {
     const site = ((config && config.sites) || {})[name];
     if (!site) return {};
-    return Object.fromEntries(Object.entries(site)
+    const defaults = Object.fromEntries(Object.entries(site)
         .filter(([key, value]) => SITE_KEYS.includes(key) && value !== undefined && value !== null)
         .map(([key, value]) => [key, SITE_PATH_KEYS.includes(key) ? path.resolve(config.root, String(value)) : value]));
+    // a site zipped from dirPath needs no saved filePath; the temp zip is removed after the upload
+    if (defaults.compress === true && defaults.dirPath && defaults.filePath === undefined)
+        defaults.filePath = path.join(os.tmpdir(), `foctl-site-${name}-${process.pid}-${Date.now()}.zip`);
+    return defaults;
 };
 
 // a deployment name (prod) -> its host, from the app's deployment list; null for one the platform itself serves
