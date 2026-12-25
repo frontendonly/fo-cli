@@ -20,6 +20,9 @@ const mappingFile = p => {
     return fs.existsSync(file) && fs.statSync(file).size > 0 ? file : null;
 };
 
+// signing keys and build records live on the core, never on the app's deployment
+const onCore = orgAndApp => Object.assign({}, orgAndApp, { env: null });
+
 const pendingStore = () => MobileRelease.pending(utils.getPath('mobile-pending.json'));
 
 // raw-body upload; axios' 10 MB body limit would refuse most bundles
@@ -194,6 +197,7 @@ class Mobile {
 
     // default: build + sign here, the platform publishes to Play; --instant: upload from here; --cloud: the build queue
     static async release(orgAndApp) {
+        orgAndApp = onCore(orgAndApp);
         const p = plan(orgAndApp);
         log.title(`${p.appId} ${p.mobile.versionName} (${p.versionCode}) -> ${p.platform === 'ios' ? 'TestFlight' : `Play ${p.track}`} [${p.mode}]`);
         if (args['dry-run']) {
@@ -212,6 +216,7 @@ class Mobile {
 
     // --retry sends records the platform did not take earlier
     static async record(orgAndApp) {
+        orgAndApp = onCore(orgAndApp);
         const store = pendingStore();
         const all = store.all();
         if (!args.retry) {
@@ -235,6 +240,7 @@ class Mobile {
     }
 
     static async status(orgAndApp, id = args.id) {
+        orgAndApp = onCore(orgAndApp);
         if (!id) throw new Error('Usage: foctl mobile status <build id>');
         const build = await httpClient('GET', `/v2/mobile/builds/${id}`, null, orgAndApp);
         if (log.jsonMode) return log.json(build);
@@ -249,6 +255,7 @@ class Mobile {
     }
 
     static async list(orgAndApp) {
+        orgAndApp = onCore(orgAndApp);
         const builds = await httpClient('GET', '/v2/mobile/builds', null, orgAndApp);
         if (log.jsonMode) return log.json(builds);
         log.table(['Build', 'Platform', 'Version', 'Track', 'Source', 'Status', 'Store'], (builds || []).slice(0, Number(args.limit) || 20).map(b => [
@@ -257,4 +264,5 @@ class Mobile {
     }
 }
 
+Mobile.onCore = onCore;
 module.exports = Mobile;

@@ -187,3 +187,18 @@ test('a JAVA_HOME older than 21 gives way to the bundled JDK', () => {
     assert.strictEqual(MobileRelease.javaHome({ JAVA_HOME: old }, path.join(root, 'none')), old);
     assert.strictEqual(MobileRelease.javaHome({}, path.join(root, 'none')), null);
 });
+
+test('mobile requests go to the core, not the app\'s deployment', () => {
+    const Mobile = require('../core/actions/mobile');
+    const env = require('../core/env');
+    const httpRequest = require('../core/http.request');
+    const saved = { ...env.config };
+    Object.assign(env.config, { apiHost: 'https://core.example.test', appId: 'key' });
+    try {
+        const req = httpRequest.httpRequestObject('GET', '/v2/mobile/builds', null, Mobile.onCore({ organisation: 'Acme', appName: 'acme', env: 'box.example.test' }));
+        assert.strictEqual(req.url, 'https://core.example.test/v2/mobile/builds');
+    } finally {
+        Object.keys(env.config).forEach(k => delete env.config[k]);
+        Object.assign(env.config, saved);
+    }
+});
