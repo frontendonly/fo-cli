@@ -12,6 +12,13 @@ const { log, color } = require('../ui');
 
 const { args } = env;
 const AAB = 'android/app/build/outputs/bundle/release/app-release.aab';
+const MAPPING = 'android/app/build/outputs/mapping/release/mapping.txt';
+
+// the R8 mapping of this build, when minify is on
+const mappingFile = p => {
+    const file = path.join(p.mobile.dir, MAPPING);
+    return fs.existsSync(file) && fs.statSync(file).size > 0 ? file : null;
+};
 
 const pendingStore = () => MobileRelease.pending(utils.getPath('mobile-pending.json'));
 
@@ -64,6 +71,8 @@ const buildAndroid = async p => {
     if (!javaHome) throw new Error('No JDK - set JAVA_HOME (Android Studio ships one)');
     const androidDir = path.join(p.mobile.dir, 'android');
     if (!fs.existsSync(androidDir)) throw new Error(`No Android project in ${p.mobile.dir} - run npx cap add android there first`);
+    // a mapping left by an earlier build must not go out with this one
+    fs.rmSync(path.join(p.mobile.dir, MAPPING), { force: true });
     log.step('Building the signed bundle (gradle bundleRelease)');
     await MobileRelease.run('./gradlew', ['--console=plain', 'bundleRelease'], { cwd: androidDir, env: Object.assign({}, process.env, { JAVA_HOME: javaHome }) });
     const aab = path.join(p.mobile.dir, AAB);
@@ -87,7 +96,9 @@ const uploadInstant = async (p, file, creds) => {
     if (p.platform === 'android') {
         const account = JSON.parse(fs.readFileSync(creds.playServiceAccount, 'utf-8'));
         log.step(`Uploading to Google Play (${p.track}) as ${account.client_email}`);
-        return MobileRelease.playPublish(account, p.appId, file, p.track);
+        const mapping = mappingFile(p);
+        if (mapping) log.info('Sending the R8 mapping file with the bundle');
+        return MobileRelease.playPublish(account, p.appId, file, p.track, fetch, mapping);
     }
     const keyDir = MobileRelease.ascKeyDir(creds.ascKeyPath, creds.ascKeyId);
     try {
@@ -152,6 +163,11 @@ const releaseLocal = async p => {
     const facts = { sha256: MobileRelease.sha256(file), size: fs.statSync(file).size };
 
     if (p.mode === 'local') {
+        const mapping = mappingFile(p);
+        if (mapping) {
+            log.step('Sending the R8 mapping file to the platform');
+            await putBundle(`/v2/mobile/builds/${build.id}/mapping`, mapping, p.orgAndApp);
+        }
         log.step(`Sending the bundle (${utils.sizeConversion ? utils.sizeConversion(facts.size) : facts.size}) to the platform for Google Play`);
         const done = await putBundle(`/v2/mobile/builds/${build.id}/publish`, file, p.orgAndApp);
         if (done.status !== 'succeeded') throw new Error(`Google Play refused the bundle: ${(done.play && done.play.error) || done.error || 'unknown error'}`);
@@ -185,7 +201,7 @@ class Mobile {
             log.list([
                 `project ${p.mobile.dir}`,
                 `web build: ${args['skip-web'] ? 'skipped' : p.mobile.build}`,
-                p.mode === 'cloud' ? `zip ${MobileRelease.zipEntries(p.mobile.dir).length} files -> POST /v2/mobile/builds` : `reserve -> build (${p.platform === 'ios' ? 'xcodebuild' : 'gradle bundleRelease'}) -> ${p.mode === 'local' ? 'PUT /v2/mobile/builds/:id/publish' : 'store upload from this machine -> POST /v2/mobile/builds/:id/record'}`,
+                p.mode === 'cloud' ? `zip ${MobileRelease.zipEntries(p.mobile.dir).length} files -> POST /v2/mobile/builds` : `reserve -> build (${p.platform === 'ios' ? 'xcodebuild' : 'gradle bundleRelease'}) -> ${p.mode === 'local' ? 'PUT /v2/mobile/builds/:id/mapping (when R8 is on) -> PUT /v2/mobile/builds/:id/publish' : 'store upload from this machine -> POST /v2/mobile/builds/:id/record'}`,
                 creds ? `signing: ${p.platform === 'ios' ? 'App Store Connect key' : (creds.signed ? 'keystore.properties' : 'missing')}` : 'signing: the platform\'s stored keys'
             ]);
             return;

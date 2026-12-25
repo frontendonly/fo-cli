@@ -65,10 +65,17 @@ class MobileRelease {
         };
     }
 
-    static javaHome(env = process.env) {
-        if (env.JAVA_HOME) return env.JAVA_HOME;
-        const studio = '/Applications/Android Studio.app/Contents/jbr/Contents/Home';
-        return fs.existsSync(studio) ? studio : null;
+    // Capacitor 8's gradle needs JDK 21+; an older JAVA_HOME gives way to Android Studio's bundled JDK
+    static javaHome(env = process.env, studio = '/Applications/Android Studio.app/Contents/jbr/Contents/Home') {
+        const major = home => {
+            try {
+                const m = fs.readFileSync(path.join(home, 'release'), 'utf8').match(/JAVA_VERSION="(\d+)/);
+                return m ? Number(m[1]) : 0;
+            } catch (e) { return 0; }
+        };
+        if (env.JAVA_HOME && major(env.JAVA_HOME) >= 21) return env.JAVA_HOME;
+        if (fs.existsSync(studio)) return studio;
+        return env.JAVA_HOME || null;
     }
 
     static run(command, args, options = {}) {
@@ -138,8 +145,8 @@ class MobileRelease {
         return body.access_token;
     }
 
-    // same edit -> bundle -> track -> commit sequence as the platform's PlayPublisher, draft for never-published apps
-    static async playPublish(account, packageName, aabPath, track, fetchFn = fetch) {
+    // same edit -> bundle -> mapping -> track -> commit sequence as the platform's PlayPublisher, draft for never-published apps
+    static async playPublish(account, packageName, aabPath, track, fetchFn = fetch, mappingPath = null) {
         const token = await MobileRelease.playToken(account, fetchFn);
         const app = PLAY_API + encodeURIComponent(packageName);
         const call = async (method, url, body, raw = false) => {
@@ -161,6 +168,9 @@ class MobileRelease {
         const editId = encodeURIComponent(edit.id);
         const bundle = expect(await call('POST', `${PLAY_UPLOAD}${encodeURIComponent(packageName)}/edits/${editId}/bundles?uploadType=media`, fs.readFileSync(aabPath), true), 'upload the bundle');
         const versionCode = String(bundle.versionCode);
+        if (mappingPath && fs.existsSync(mappingPath) && fs.statSync(mappingPath).size > 0) {
+            expect(await call('POST', `${PLAY_UPLOAD}${encodeURIComponent(packageName)}/edits/${editId}/apks/${versionCode}/deobfuscationFiles/proguard?uploadType=media`, fs.readFileSync(mappingPath), true), 'upload the R8 mapping file');
+        }
         const release = status => call('PUT', `${app}/edits/${editId}/tracks/${encodeURIComponent(track)}`, { track, releases: [{ versionCodes: [versionCode], status }] });
         let status = 'completed';
         let result = await release(status);

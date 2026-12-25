@@ -95,6 +95,23 @@ test('Play upload runs token, edit, bundle, track and commit in order', async ()
     assert.match(calls[4].url, /\/edits\/E1:commit$/);
 });
 
+test('Play upload sends the R8 mapping after the bundle, before the track', async () => {
+    const dir = tmp();
+    const aab = path.join(dir, 'app.aab');
+    const mapping = path.join(dir, 'mapping.txt');
+    fs.writeFileSync(aab, 'PKAAB');
+    fs.writeFileSync(mapping, 'com.acme.A -> a:\n');
+    const calls = [];
+    const fetchFn = scriptedFetch(calls, [[200, { access_token: 'T' }], [200, { id: 'E1' }], [200, { versionCode: 10009 }], [200, {}], [200, {}], [200, { id: 'E1' }]]);
+    await MobileRelease.playPublish(account, 'com.acme.app', aab, 'internal', fetchFn, mapping);
+    assert.strictEqual(calls.length, 6);
+    assert.match(calls[3].url, /\/upload\/androidpublisher\/v3\/applications\/com\.acme\.app\/edits\/E1\/apks\/10009\/deobfuscationFiles\/proguard\?uploadType=media$/);
+    assert.strictEqual(calls[3].options.headers['Content-Type'], 'application/octet-stream');
+    assert.strictEqual(calls[3].options.body.toString(), 'com.acme.A -> a:\n');
+    assert.match(calls[4].url, /\/tracks\/internal$/);
+    assert.match(calls[5].url, /\/edits\/E1:commit$/);
+});
+
 test('Play upload falls back to a draft release and reports Play errors', async () => {
     const aab = path.join(tmp(), 'app.aab');
     fs.writeFileSync(aab, 'PK');
@@ -159,4 +176,14 @@ test('release --dry-run checks the plan without calling the platform', async () 
         Object.keys(args).forEach(key => { if (!(key in saved)) delete args[key]; });
         Object.assign(args, saved);
     }
+});
+
+test('a JAVA_HOME older than 21 gives way to the bundled JDK', () => {
+    const root = tmp();
+    const jdk = (name, version) => { const d = path.join(root, name); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'release'), `JAVA_VERSION="${version}"\n`); return d; };
+    const old = jdk('17', '17.0.12'), modern = jdk('21', '21.0.3'), studio = jdk('studio', '21.0.3');
+    assert.strictEqual(MobileRelease.javaHome({ JAVA_HOME: modern }, studio), modern);
+    assert.strictEqual(MobileRelease.javaHome({ JAVA_HOME: old }, studio), studio);
+    assert.strictEqual(MobileRelease.javaHome({ JAVA_HOME: old }, path.join(root, 'none')), old);
+    assert.strictEqual(MobileRelease.javaHome({}, path.join(root, 'none')), null);
 });
