@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const promote = require('./promote');
 
-const STEP_TYPES = ['create', 'drop', 'rename', 'truncate', 'clone', 'rebuildIndex', 'alter', 'backfill'];
+const STEP_TYPES = ['create', 'drop', 'rename', 'truncate', 'clone', 'rebuildIndex', 'alter', 'backfill', 'insert', 'upsert', 'update', 'delete', 'undelete'];
 const VERSION_FILE = /^(\d+\.\d+\.\d+)\.json$/;
 const SYSTEM_HOOKS = ['app', 'users'];
 // platform collections (e.g. __app__/users) belong to the platform: not a table, ref or hook of the app
@@ -382,6 +382,7 @@ const check = (dir, { organisation, app } = {}, { php = phpAvailable() } = {}) =
         else Object.entries(columns).forEach(([column, def]) => {
             if (!def || !def.type) errors.push(`${where}: column ${column} has no type`);
         });
+        if (table.maxRecords != null && !(Number.isInteger(table.maxRecords) && table.maxRecords > 0)) errors.push(`${where}: "maxRecords" must be a positive whole number`);
         if (table.TBL_NAME && table.TBL_NAME !== name) errors.push(`${where}: TBL_NAME is "${table.TBL_NAME}", the file name says "${name}"`);
     });
 
@@ -416,6 +417,15 @@ const check = (dir, { organisation, app } = {}, { php = phpAvailable() } = {}) =
             // on an existing table a migration's create adds/updates the columns it lists and keeps the others
             if (step.type === 'create' && !(config.schema || {}).TBL_NAME) errors.push(`${where} step ${i + 1}: create needs config.schema.TBL_NAME`);
             if (step.type === 'alter' && (!config.name || !Array.isArray(config.columns))) errors.push(`${where} step ${i + 1}: alter needs config.name and config.columns`);
+            const nonEmpty = value => value && typeof value === 'object' && Object.keys(value).length > 0;
+            if (['insert', 'upsert', 'update', 'delete', 'undelete', 'truncate'].includes(step.type) && !config.name) errors.push(`${where} step ${i + 1}: ${step.type} needs config.name`);
+            if (['insert', 'upsert'].includes(step.type)) {
+                if (config.select ? !(config.select || {}).from : !(Array.isArray(config.records) && config.records.length)) {
+                    errors.push(`${where} step ${i + 1}: ${step.type} needs config.records (a non-empty list) or config.select with from`);
+                }
+            }
+            if (['update', 'delete', 'undelete'].includes(step.type) && !nonEmpty(config.where)) errors.push(`${where} step ${i + 1}: ${step.type} needs a non-empty config.where${step.type === 'delete' ? ' (use truncate to empty a table)' : ''}`);
+            if (step.type === 'update' && !nonEmpty(config.set)) errors.push(`${where} step ${i + 1}: update needs config.set`);
         });
     });
 
@@ -488,10 +498,11 @@ const archiveFiles = (dir, versions = []) => {
     return files;
 };
 
-// a hash per backend/ file the import carries (hooks, controllers, workflows, templates), to tell what changed since a push
+// a hash per backend/ file the import carries (hooks, controllers, workflows, templates, migrations), to tell what changed since a push
 const fileFingerprint = dir => {
     const out = {};
-    Object.keys(FILE_DIRS).forEach(folder => walk(path.join(dir, folder)).forEach(rel => {
+    // migrations too, so an edited version file is uploaded again (the engine only re-runs it on reapply)
+    Object.keys(FILE_DIRS).concat(LAYOUT.migrations).forEach(folder => walk(path.join(dir, folder)).forEach(rel => {
         out[`${folder}/${rel}`] = crypto.createHash('sha1').update(fs.readFileSync(path.join(dir, folder, rel))).digest('hex');
     }));
     return out;

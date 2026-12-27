@@ -225,7 +225,7 @@ class Query {
         const queries = getDbObj(orgAndApp, 'queries');
         if (!id)
             id = await promptName(Object.keys(queries));
-        values = envVar.args.values || {};
+        const values = envVar.args.values || {};
 
         const response = await httpClient('POST', '/database/query', { id, values }, orgAndApp)
             .catch(log.fail);

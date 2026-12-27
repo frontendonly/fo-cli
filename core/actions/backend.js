@@ -165,7 +165,7 @@ const printChanges = (app, changes) => {
     lines.push(`Queries: ${changes.queries.added.length} new, ${changes.queries.changed.length} changed${changes.queries.serverOnly.length ? `, ${changes.queries.serverOnly.length} only on the server (kept; --prune removes them)` : ''}`);
     lines.push(`Hooks: ${changes.hooks.added.length} new, ${changes.hooks.changed.length} changed`);
     if (changes.settings) lines.push(`Settings: ${changes.settings.keys.length ? changes.settings.keys.join(', ') : 'match'}`);
-    if (changes.files) lines.push(`Files (hooks, controllers, workflows, templates): ${changes.files.length} changed since the last push`);
+    if (changes.files) lines.push(`Files (hooks, controllers, workflows, templates, migrations): ${changes.files.length} changed since the last push`);
     lines.push(`Routes: ${changes.routes.added.length} new, ${changes.routes.changed.length} changed${changes.routes.serverOnly.length ? `, ${changes.routes.serverOnly.length} only on the server (kept; --prune removes them)` : ''}`);
     log.list(lines);
     steps.forEach(step => {

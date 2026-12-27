@@ -103,6 +103,46 @@ test('check finds bad tables, migrations, queries and hooks without a server', (
     has(errors, /ghost\.hook\.php: no table ghost/);
 });
 
+test('check validates migration data steps', () => {
+    const dir = tmp();
+    put(dir, 'database/tables/notes.json', table(['uid', 'title']));
+    put(dir, 'database/migrations/1.0.1.json', [
+        { type: 'truncate', config: { name: 'notes' } },
+        { type: 'insert', config: { name: 'notes', records: [{ uid: 'a' }] } },
+        { type: 'upsert', config: { name: 'notes', records: [{ _id: 'x', uid: 'b' }] } },
+        { type: 'insert', config: { name: 'copy', create: true, select: { from: 'notes', fields: 'uid' } } },
+        { type: 'update', config: { name: 'notes', where: [{ uid: 'a' }], set: { title: 't' } } },
+        { type: 'delete', config: { name: 'notes', where: [{ uid: 'b' }], hardDelete: true } },
+        { type: 'undelete', config: { name: 'notes', where: [{ uid: 'b' }] } }
+    ]);
+    put(dir, 'database/migrations/1.0.2.json', [
+        { type: 'insert', config: { name: 'notes', records: [] } },
+        { type: 'insert', config: { name: 'notes', select: { fields: 'uid' } } },
+        { type: 'update', config: { name: 'notes', where: [{ uid: 'a' }] } },
+        { type: 'delete', config: { name: 'notes', where: [] } },
+        { type: 'upsert', config: { records: [{ uid: 'a' }] } },
+        { type: 'undelete', config: { name: 'notes' } }
+    ]);
+    const { errors } = backend.check(dir, { organisation: 'Acme', app: 'shop' }, { php: false });
+    assert.ok(!errors.some(line => /1\.0\.1/.test(line)), errors.join('\n'));
+    const has = pattern => assert.ok(errors.some(line => pattern.test(line)), `expected ${pattern} in\n${errors.join('\n')}`);
+    has(/1\.0\.2\.json step 1: insert needs config\.records/);
+    has(/1\.0\.2\.json step 2: insert needs config\.records .* or config\.select with from/);
+    has(/1\.0\.2\.json step 3: update needs config\.set/);
+    has(/1\.0\.2\.json step 4: delete needs a non-empty config\.where \(use truncate/);
+    has(/1\.0\.2\.json step 5: upsert needs config\.name/);
+    has(/1\.0\.2\.json step 6: undelete needs a non-empty config\.where/);
+});
+
+test('check validates a table maxRecords', () => {
+    const dir = tmp();
+    put(dir, 'database/tables/feed.json', { ...table(['uid']), maxRecords: 100 });
+    put(dir, 'database/tables/bad.json', { ...table(['uid']), maxRecords: 0 });
+    const { errors } = backend.check(dir, { organisation: 'Acme', app: 'shop' }, { php: false });
+    assert.ok(!errors.some(line => /feed\.json/.test(line)), errors.join('\n'));
+    assert.ok(errors.some(line => /bad\.json: "maxRecords" must be a positive whole number/.test(line)), errors.join('\n'));
+});
+
 test('check accepts the platform\'s own forms: free-form tables, realtime queries, computed roles, its users table, columns added later', () => {
     const dir = tmp();
     put(dir, 'database/tables/uploads.json', { columns: [] });
@@ -317,7 +357,10 @@ test('pack: one import archive - every migration as schema/<v>.json, files at pl
     const before = backend.fileFingerprint(dir);
     put(dir, 'api/controllers/Contact_us.php', '<?php // changed');
     assert.deepStrictEqual(backend.changedFiles(backend.fileFingerprint(dir), before), ['api/controllers/Contact_us.php']);
-    assert.strictEqual(backend.changedFiles(before, null).length, 3, 'never pushed: every file counts');
+    assert.strictEqual(backend.changedFiles(before, null).length, 5, 'never pushed: every file counts');
+    const withMigrations = backend.fileFingerprint(dir);
+    put(dir, 'database/migrations/1.0.1.json', [{ type: 'truncate', config: { name: 'notes' } }]);
+    assert.deepStrictEqual(backend.changedFiles(backend.fileFingerprint(dir), withMigrations), ['database/migrations/1.0.1.json'], 'an edited migration is uploaded again');
 });
 
 test('a replica target is imported under its source app\'s key', () => {
