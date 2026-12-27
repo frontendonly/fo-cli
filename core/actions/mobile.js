@@ -1,4 +1,5 @@
 const fs = require('fs');
+const zlib = require('zlib');
 const os = require('os');
 const path = require('path');
 const httpClient = require('../http');
@@ -26,8 +27,9 @@ const onCore = orgAndApp => Object.assign({}, orgAndApp, { env: null });
 const pendingStore = () => MobileRelease.pending(utils.getPath('mobile-pending.json'));
 
 // raw-body upload; axios' 10 MB body limit would refuse most bundles
-const putBundle = (url, file, orgAndApp) => {
-    const req = httpRequest.httpRequestObject('PUT', url, fs.readFileSync(file), orgAndApp);
+const putBundle = (url, file, orgAndApp, { gzip = false } = {}) => {
+    const bytes = fs.readFileSync(file);
+    const req = httpRequest.httpRequestObject('PUT', url, gzip ? zlib.gzipSync(bytes) : bytes, orgAndApp);
     req.headers['Content-Type'] = 'application/octet-stream';
     Object.assign(req, { maxBodyLength: Infinity, maxContentLength: Infinity, timeout: 0 });
     return httpMiddleWare(req, orgAndApp);
@@ -169,7 +171,7 @@ const releaseLocal = async p => {
         const mapping = mappingFile(p);
         if (mapping) {
             log.step('Sending the R8 mapping file to the platform');
-            await putBundle(`/v2/mobile/builds/${build.id}/mapping`, mapping, p.orgAndApp);
+            await putBundle(`/v2/mobile/builds/${build.id}/mapping`, mapping, p.orgAndApp, { gzip: true });
         }
         log.step(`Sending the bundle (${utils.sizeConversion ? utils.sizeConversion(facts.size) : facts.size}) to the platform for Google Play`);
         const done = await putBundle(`/v2/mobile/builds/${build.id}/publish`, file, p.orgAndApp);
