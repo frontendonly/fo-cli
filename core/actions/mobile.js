@@ -231,7 +231,7 @@ const storeTables = (result) => {
 
 class Mobile {
     // a build id after "status" is not an org name
-    static withInstance = { skip: [], action: { release: false, record: false, status: false, cancel: false, list: false, 'store-status': false }, verbs: { status: /^b[a-z0-9]{6,32}$/, cancel: /^b[a-z0-9]{6,32}$/ } };
+    static withInstance = { skip: [], action: { release: false, record: false, status: false, cancel: false, list: false, 'store-status': false, 'discard-drafts': false }, verbs: { status: /^b[a-z0-9]{6,32}$/, cancel: /^b[a-z0-9]{6,32}$/ } };
 
     // default: build + sign here, the platform publishes to Play; --instant: upload from here; --cloud: the build queue
     static async release(orgAndApp) {
@@ -309,6 +309,20 @@ class Mobile {
         ]));
     }
     // read-only: what Google Play and App Store Connect hold for this app
+    // removes draft releases from one Play track; other releases stay
+    static async 'discard-drafts'(orgAndApp) {
+        orgAndApp = onCore(orgAndApp);
+        if (!args.track) throw new Error('Usage: foctl mobile discard-drafts --track=<internal|alpha|beta|production>');
+        const config = project.read();
+        const appId = config ? MobileRelease.project(config.root, config.mobile || {}).appId : null;
+        const androidId = String(args.androidId || appId || '');
+        if (!androidId) throw new Error('No app ID - set appId in capacitor.config.json or pass --androidId');
+        const result = await httpClient('POST', '/v2/mobile/store/play/discard-drafts', { androidId, track: String(args.track) }, orgAndApp);
+        if (log.jsonMode) return log.json(result);
+        if (!result.discarded.length) return log.info(`No draft on the ${result.track} track`);
+        result.discarded.forEach(release => log.success(`Discarded draft ${release.name || release.versionCodes.join(', ')} from ${result.track}`));
+    }
+
     static async 'store-status'(orgAndApp) {
         orgAndApp = onCore(orgAndApp);
         const config = project.read();
