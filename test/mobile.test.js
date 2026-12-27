@@ -202,3 +202,36 @@ test('mobile requests go to the core, not the app\'s deployment', () => {
         Object.assign(env.config, saved);
     }
 });
+
+test('store-status asks for both stores by default, or the one picked', () => {
+    const Mobile = require('../core/actions/mobile');
+    const saved = { ...args };
+    try {
+        assert.deepStrictEqual(Mobile.storeQuery('com.acme.app'), { androidId: 'com.acme.app', iosId: 'com.acme.app' });
+        Object.assign(args, { android: true });
+        assert.deepStrictEqual(Mobile.storeQuery('com.acme.app'), { androidId: 'com.acme.app' });
+        Object.assign(args, { android: false, ios: true, iosId: 'com.acme.ios' });
+        assert.deepStrictEqual(Mobile.storeQuery('com.acme.app'), { iosId: 'com.acme.ios' });
+        Object.assign(args, { ios: false, iosId: undefined });
+        assert.throws(() => Mobile.storeQuery(null), /No app ID/);
+    } finally {
+        Object.keys(args).forEach(key => { if (!(key in saved)) delete args[key]; });
+        Object.assign(args, saved);
+    }
+});
+
+test('store-status tables show Play releases, App Store builds and per-store problems', () => {
+    const Mobile = require('../core/actions/mobile');
+    const tables = Mobile.storeTables({
+        android: { status: 'ok', packageName: 'com.acme.app', maxVersionCode: 10008, tracks: [
+            { track: 'production', releases: [{ name: '1.0.7', status: 'completed', versionCodes: ['10007'], userFraction: null }] },
+            { track: 'beta', releases: [] }
+        ] },
+        ios: { status: 'not-configured', error: 'No App Store Connect API key is set up.' }
+    });
+    assert.strictEqual(tables[0].title, 'Google Play com.acme.app - highest version code 10008');
+    assert.deepStrictEqual(tables[0].rows, [['production', '1.0.7', 'completed', '10007', '-'], ['beta', '-', '-', '-', '-']]);
+    assert.strictEqual(tables[1].note, 'not-configured: No App Store Connect API key is set up.');
+    const ios = Mobile.storeTables({ ios: { status: 'ok', bundleId: 'com.acme.app', app: { name: 'Acme' }, versions: [{ version: '1.0.7', state: 'READY_FOR_SALE', platform: 'IOS' }], builds: [{ version: '1.0.8', buildNumber: '12', processingState: 'VALID', uploadedDate: '2026-12-20', expired: false }] } });
+    assert.deepStrictEqual(ios[1].rows, [['1.0.8', '12', 'VALID', '2026-12-20', 'no']]);
+});

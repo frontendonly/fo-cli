@@ -191,9 +191,45 @@ const releaseLocal = async p => {
     log.info(`Bundle kept at ${file}`);
 };
 
+// store-status query: both stores by default, --android / --ios pick one; IDs default to the Capacitor appId
+const storeQuery = (appId) => {
+    const both = !args.android && !args.ios;
+    const query = {};
+    if (both || args.android) query.androidId = String(args.androidId || appId || '');
+    if (both || args.ios) query.iosId = String(args.iosId || appId || '');
+    Object.keys(query).forEach(key => { if (!query[key]) delete query[key]; });
+    if (!Object.keys(query).length) throw new Error('No app ID - set appId in capacitor.config.json or pass --androidId / --iosId');
+    return query;
+};
+
+const storeTables = (result) => {
+    const tables = [];
+    const android = result.android;
+    if (android) {
+        if (android.status !== 'ok') tables.push({ title: 'Google Play', note: `${android.status}: ${android.error}` });
+        else tables.push({
+            title: `Google Play ${android.packageName} - highest version code ${android.maxVersionCode ?? '-'}`,
+            head: ['Track', 'Release', 'Status', 'Version codes', 'Rollout'],
+            rows: (android.tracks || []).flatMap(t => (t.releases.length ? t.releases : [{}]).map(r => [
+                t.track, r.name || '-', r.status || '-', (r.versionCodes || []).join(', ') || '-', r.userFraction != null ? `${Math.round(r.userFraction * 100)}%` : '-'
+            ]))
+        });
+    }
+    const ios = result.ios;
+    if (ios) {
+        if (ios.status !== 'ok') tables.push({ title: 'App Store', note: `${ios.status}: ${ios.error}` });
+        else if (!ios.app) tables.push({ title: 'App Store', note: `no app record for ${ios.bundleId}` });
+        else {
+            tables.push({ title: `App Store versions - ${ios.app.name || ios.bundleId}`, head: ['Version', 'State', 'Platform'], rows: (ios.versions || []).map(v => [v.version || '-', v.state || '-', v.platform || '-']) });
+            tables.push({ title: 'App Store builds', head: ['Version', 'Build', 'Processing', 'Uploaded', 'Expired'], rows: (ios.builds || []).map(b => [b.version || '-', b.buildNumber || '-', b.processingState || '-', b.uploadedDate || '-', b.expired ? 'yes' : 'no']) });
+        }
+    }
+    return tables;
+};
+
 class Mobile {
     // a build id after "status" is not an org name
-    static withInstance = { skip: [], action: { release: false, record: false, status: false, list: false }, verbs: { status: /^b[a-z0-9]{6,32}$/ } };
+    static withInstance = { skip: [], action: { release: false, record: false, status: false, list: false, 'store-status': false }, verbs: { status: /^b[a-z0-9]{6,32}$/ } };
 
     // default: build + sign here, the platform publishes to Play; --instant: upload from here; --cloud: the build queue
     static async release(orgAndApp) {
@@ -262,7 +298,23 @@ class Mobile {
             b.id, b.platform, `${b.versionName} (${b.versionCode})`, b.track || '-', b.source || 'cloud', b.status, ((b.play || b.testflight) || {}).status || '-'
         ]));
     }
+    // read-only: what Google Play and App Store Connect hold for this app
+    static async 'store-status'(orgAndApp) {
+        orgAndApp = onCore(orgAndApp);
+        const config = project.read();
+        const appId = config ? MobileRelease.project(config.root, config.mobile || {}).appId : null;
+        const result = await httpClient('GET', '/v2/mobile/store-status', storeQuery(appId), orgAndApp);
+        if (log.jsonMode) return log.json(result);
+        for (const table of storeTables(result || {})) {
+            log.title(table.title);
+            if (table.note) log.info(table.note);
+            else if (!table.rows.length) log.info('nothing yet');
+            else log.table(table.head, table.rows);
+        }
+    }
 }
 
 Mobile.onCore = onCore;
+Mobile.storeQuery = storeQuery;
+Mobile.storeTables = storeTables;
 module.exports = Mobile;
