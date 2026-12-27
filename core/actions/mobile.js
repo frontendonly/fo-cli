@@ -231,7 +231,7 @@ const storeTables = (result) => {
 
 class Mobile {
     // a build id after "status" is not an org name
-    static withInstance = { skip: [], action: { release: false, record: false, status: false, list: false, 'store-status': false }, verbs: { status: /^b[a-z0-9]{6,32}$/ } };
+    static withInstance = { skip: [], action: { release: false, record: false, status: false, cancel: false, list: false, 'store-status': false }, verbs: { status: /^b[a-z0-9]{6,32}$/, cancel: /^b[a-z0-9]{6,32}$/ } };
 
     // default: build + sign here, the platform publishes to Play; --instant: upload from here; --cloud: the build queue
     static async release(orgAndApp) {
@@ -290,6 +290,14 @@ class Mobile {
             build.error ? `error: ${build.error}` : null
         ].filter(Boolean));
         if (args.log && build.log) log.plain(build.log);
+    }
+
+    static async cancel(orgAndApp, id = args.id) {
+        orgAndApp = onCore(orgAndApp);
+        if (!id) throw new Error('Usage: foctl mobile cancel <build id>');
+        const build = await httpClient('POST', `/v2/mobile/builds/${id}/cancel`, {}, orgAndApp);
+        if (log.jsonMode) return log.json(build);
+        log.success(`Build ${build.id} (${build.versionName} / ${build.versionCode}) is ${build.status}`);
     }
 
     static async list(orgAndApp) {

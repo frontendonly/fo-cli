@@ -146,6 +146,7 @@ test('a build id after "mobile status" is not taken as the organisation', () => 
     const Mobile = require('../core/actions/mobile');
     assert.strictEqual(leadsWithInstance(Mobile, 'status', ['btqjpoo029ed80f']), false);
     assert.strictEqual(leadsWithInstance(Mobile, 'status', ['Acme', 'app']), true);
+    assert.strictEqual(leadsWithInstance(Mobile, 'cancel', ['btqjpoo029ed80f']), false);
 });
 
 test('release --dry-run checks the plan without calling the platform', async () => {
