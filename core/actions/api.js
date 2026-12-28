@@ -8,6 +8,34 @@ const { args } = require('../env');
 const { log } = require('../ui');
 const env = require('../env');
 const apiSpec = require('../api-spec');
+const fs = require('fs');
+const project = require('../project');
+const backend = require('../backend');
+
+// the project's own routes: backend/api/routes.json, else what the target has published (GET /functions)
+async function projectRoutes(config, to) {
+    if (!config) return {};
+    const file = path.join(project.backendDir(config), backend.LAYOUT.routes);
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const name = String(to || project.DEFAULT_TARGET);
+    log.info(`No ${path.relative(process.cwd(), file) || file} - using the routes ${config.app} has published on "${name}"`);
+    const app = await require('./backend').appFor(config, name);
+    return require('../backend-api').fetchRoutes(app);
+}
+
+// flags win over fo.project.json apiSpec; a project path is relative to the project, a flag to where foctl runs
+function specOptions(config) {
+    const saved = (config && config.apiSpec) || {};
+    const fromProject = value => value && path.resolve(config.root, value);
+    const defaultClient = path.join('.api', 'api.client.json');
+    const client = args.client === true ? defaultClient : args.client;
+    return {
+        out: args.out ? path.resolve(String(args.out)) : (fromProject(saved.out) || path.resolve(path.join('.api', 'api.json'))),
+        client: client ? path.resolve(String(client)) : fromProject(saved.client === true ? defaultClient : saved.client),
+        docs: args.docs || saved.docs,
+        to: args.to || saved.to
+    };
+}
 
 const getAppApis = orgAndApp => foJson[orgAndApp.organisation].apps[orgAndApp.appName].apis;
 const getDiffs = (a, b) => {
@@ -68,38 +96,58 @@ class Apis {
 
     /**
      * Writes the platform's route list to a project's .api/api.json from the docs server's live spec.
-     *   foctl api spec [--out=.api/api.json] [--check] [--public] [--docs=https://docs.example.com]
-     * --check writes nothing and exits 1 when the file is out of date; --public keeps unprotected routes only.
+     *   foctl api spec [--out=.api/api.json] [--client[=.api/api.client.json]] [--to=<target>] [--check] [--public] [--docs=https://docs.example.com]
+     * --check writes nothing and exits 1 when a file is out of date; --public keeps unprotected routes only;
+     * --client also writes what an app bundles: routing fields only, plus the project's backend/api/routes.json
+     * (or, without that file, the routes the --to target has published). fo.project.json apiSpec {out, client, docs, to} sets defaults.
      */
     static async spec() {
-        const out = path.resolve(args.out || path.join('.api', 'api.json'));
-        const docs = args.docs || env.config.docsHost || apiSpec.docsHostFrom(env.config.apiHost);
+        const config = project.read();
+        const options = specOptions(config);
+        const out = options.out;
+        const docs = options.docs || env.config.docsHost || apiSpec.docsHostFrom(env.config.apiHost);
         const next = apiSpec.flattenSpec(await apiSpec.fetchSpec(docs), { publicOnly: !!args.public });
-        const current = apiSpec.readRoutes(out);
-        const diff = apiSpec.diffRoutes(current, next);
-        const changes = diff.added.length + diff.removed.length + diff.changed.length;
-        const summary = { file: out, docs, routes: next.length, ...diff, upToDate: !changes && current.length === next.length };
-
-        if (log.jsonMode) log.json(summary);
-        if (summary.upToDate) {
-            log.success(`${path.relative(process.cwd(), out) || out} is up to date (${next.length} routes)`);
-            return;
+        const files = [{ file: out, routes: next }];
+        if (options.client) {
+            files.push({ file: options.client, routes: apiSpec.clientRoutes(next, apiSpec.appRoutes(await projectRoutes(config, options.to))) });
         }
 
-        for (const [label, items] of [['added', diff.added], ['removed', diff.removed], ['changed', diff.changed]]) {
-            if (items.length) {
-                log.info(`${label} (${items.length})`);
-                log.list(items);
+        const results = files.map(({ file, routes }) => {
+            const current = apiSpec.readRoutes(file);
+            const diff = apiSpec.diffRoutes(current, routes);
+            const changes = diff.added.length + diff.removed.length + diff.changed.length;
+            return { file, routes, diff, upToDate: !changes && current.length === routes.length };
+        });
+
+        if (log.jsonMode) log.json(results.length === 1
+            ? { file: out, docs, routes: next.length, ...results[0].diff, upToDate: results[0].upToDate }
+            : { docs, files: results.map(r => ({ file: r.file, routes: r.routes.length, ...r.diff, upToDate: r.upToDate })) });
+
+        const label = file => path.relative(process.cwd(), file) || file;
+        for (const result of results) {
+            if (result.upToDate) {
+                log.success(`${label(result.file)} is up to date (${result.routes.length} routes)`);
+                continue;
+            }
+            for (const [name, items] of [['added', result.diff.added], ['removed', result.diff.removed], ['changed', result.diff.changed]]) {
+                if (items.length) {
+                    log.info(`${label(result.file)} ${name} (${items.length})`);
+                    log.list(items);
+                }
             }
         }
 
+        const stale = results.filter(result => !result.upToDate);
+        if (!stale.length) return;
         if (args.check) {
-            log.fail(`${out} is out of date - run "foctl api spec" to update it`);
+            log.fail(`${stale.map(r => r.file).join(', ')} out of date - run "foctl api spec" to update`);
             return;
         }
 
-        apiSpec.writeRoutes(out, next);
-        log.success(`Wrote ${next.length} routes to ${out}`);
+        for (const result of stale) {
+            apiSpec.writeRoutes(result.file, result.routes);
+            log.success(`Wrote ${result.routes.length} routes to ${result.file}`);
+        }
     }
 
     static async load(orgAndApp){

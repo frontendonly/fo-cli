@@ -55,4 +55,31 @@ async function fetchSpec(docsHost) {
     return response.json();
 }
 
-module.exports = { docsHostFrom, flattenSpec, diffRoutes, readRoutes, writeRoutes, fetchSpec, routeKey };
+// what a client app bundles: routing fields only, matching the server's own client view of /functions
+const CLIENT_FIELDS = ['URL', 'METHOD', 'AUTH_TYPE', 'regex', 'paylad'];
+const toClientRoute = route => {
+    const ret = {};
+    for (const key of CLIENT_FIELDS) if (route[key] !== undefined && route[key] !== null) ret[key] = route[key];
+    ret.METHOD = String(ret.METHOD || 'GET').toUpperCase();
+    ret.AUTH_TYPE = Number(ret.AUTH_TYPE) || 0;
+    return ret;
+};
+
+// app routes come keyed "post/admin/x" as in backend/api/routes.json; internal ones never reach a client
+function appRoutes(routesJson) {
+    return Object.entries(routesJson || {})
+        .filter(([key, config]) => /^[a-z]+\/\S*$/.test(key) && config && !config.internal)
+        .map(([key, config]) => {
+            const [method, ...rest] = key.split('/');
+            return Object.assign({}, config, { METHOD: method, URL: `/${rest.join('/')}` });
+        });
+}
+
+// platform routes, then the app's own; an app route replaces a platform one with the same method and URL
+function clientRoutes(platform, app = []) {
+    const byKey = new Map();
+    for (const route of [...platform, ...app].map(toClientRoute)) byKey.set(routeKey(route), route);
+    return [...byKey.values()];
+}
+
+module.exports = { docsHostFrom, flattenSpec, diffRoutes, readRoutes, writeRoutes, fetchSpec, routeKey, toClientRoute, appRoutes, clientRoutes };

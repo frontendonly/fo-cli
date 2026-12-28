@@ -609,4 +609,6 @@ class Backend {
     static staging = Staging;
 }
 
+// foctl api spec --client resolves the --to target the same way
+Backend.appFor = appFor;
 module.exports = Backend;

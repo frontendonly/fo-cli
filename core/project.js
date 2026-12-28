@@ -8,6 +8,8 @@ const SECRET_KEYS = /key|secret|token|password/i;
 // sites.<name> in fo.project.json answers the matching "foctl sites deploy" questions
 const SITE_KEYS = ['version', 'changeLog', 'dirPath', 'filePath', 'compress', 'cleanWorkSpace', 'useAsRoot'];
 const SITE_PATH_KEYS = ['dirPath', 'filePath'];
+// apiSpec in fo.project.json answers "foctl api spec" flags: out, client (bundled copy), docs and to
+const API_SPEC_KEYS = ['out', 'client', 'docs', 'to'];
 
 // the nearest fo.project.json from dir upwards, or null
 const findRoot = (dir = process.cwd()) => {
@@ -35,6 +37,14 @@ const validate = config => {
         const unknown = Object.keys(site || {}).filter(key => !SITE_KEYS.includes(key));
         if (unknown.length) throw new Error(`${FILE}: sites.${name} can't have ${unknown.join(', ')} - use ${SITE_KEYS.join(', ')}`);
     });
+    if (config.apiSpec !== undefined) {
+        const spec = config.apiSpec;
+        if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error(`${FILE}: apiSpec must be an object`);
+        const unknown = Object.keys(spec).filter(key => !API_SPEC_KEYS.includes(key));
+        if (unknown.length) throw new Error(`${FILE}: apiSpec can't have ${unknown.join(', ')} - use ${API_SPEC_KEYS.join(', ')}`);
+        API_SPEC_KEYS.filter(key => spec[key] !== undefined && typeof spec[key] !== 'string' && !(key === 'client' && spec[key] === true))
+            .forEach(key => { throw new Error(`${FILE}: apiSpec.${key} must be a string`); });
+    }
     Object.entries(config.targets || {}).forEach(([name, t]) => {
         ['apiHost', 'origin'].filter(key => t && t[key] && !/^https?:\/\/[^\s/]+/.test(t[key]))
             .forEach(key => { throw new Error(`${FILE}: targets.${name}.${key} must be an http(s):// address`); });
@@ -142,4 +152,4 @@ const signer = (config, name) => {
     return { organisation, appName };
 };
 
-module.exports = { FILE, DEFAULT_TARGET, TARGET_COMMANDS, SITE_KEYS, targetNames, positionalTarget, findRoot, read, write, validate, target, signer, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };
+module.exports = { API_SPEC_KEYS, FILE, DEFAULT_TARGET, TARGET_COMMANDS, SITE_KEYS, targetNames, positionalTarget, findRoot, read, write, validate, target, signer, selectedTargetName, selectedTarget, selectedEnv, backendDir, instanceFromProject, siteNames, siteDeployDefaults, isHostName, deploymentHost };

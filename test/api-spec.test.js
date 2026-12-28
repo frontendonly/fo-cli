@@ -84,3 +84,131 @@ test('api spec: writes, then --check passes, and fails once the routes change', 
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('clientRoutes: routing fields only, app routes added, internal ones left out', () => {
+    const platform = [
+        { METHOD: 'GET', URL: '/v2/items/:id', level: 2, AUTH_TYPE: 1, regex: '/v2/items/([^/]+)$', pathParams: ['id'], payload: { a: 1 }, description: 'x' },
+        { METHOD: 'POST', URL: '/admin/x', level: 0, AUTH_TYPE: 0 }
+    ];
+    const app = apiSpec.appRoutes({
+        'post/admin/x': { AUTH_TYPE: 1, PROTECTED_API_ROLES: ['admin'], controller: 'X', payload: { id: {} } },
+        'post/jobs/run': { AUTH_TYPE: 1, internal: true },
+        schemas: {}
+    });
+    assert.deepStrictEqual(apiSpec.clientRoutes(platform, app), [
+        { URL: '/v2/items/:id', METHOD: 'GET', AUTH_TYPE: 1, regex: '/v2/items/([^/]+)$' },
+        { URL: '/admin/x', METHOD: 'POST', AUTH_TYPE: 1 }
+    ]);
+});
+
+test('api spec --client: writes the trimmed copy with the project routes and checks it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-spec-client-'));
+    fs.writeFileSync(path.join(dir, 'fo.project.json'), JSON.stringify({ organisation: 'o', app: 'a' }));
+    fs.mkdirSync(path.join(dir, 'backend', 'api'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'backend', 'api', 'routes.json'), JSON.stringify({ 'post/admin/reverse': { AUTH_TYPE: 1, PROTECTED_API_ROLES: ['owner'] } }));
+    const server = await serveSpec(spec);
+    const saved = { out: args.out, docs: args.docs, check: args.check, public: args.public, client: args.client };
+    const cwd = process.cwd();
+    const exitCode = process.exitCode;
+    try {
+        process.chdir(dir);
+        Object.assign(args, { out: undefined, docs: `http://127.0.0.1:${server.address().port}`, check: false, public: false, client: 'src/shared/api.json' });
+        await Apis.spec();
+        const client = JSON.parse(fs.readFileSync(path.join(dir, 'src/shared/api.json'), 'utf8'));
+        assert.deepStrictEqual(client.map(apiSpec.routeKey), ['POST /user/authorize', 'GET /user/me', 'GET /v2/schedulers', 'POST /admin/reverse']);
+        assert.ok(client.every(route => !('level' in route) && !('PROTECTED_API_ROLES' in route)));
+        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, '.api/api.json'), 'utf8'))[0].level, 0, 'the full file keeps every field');
+
+        args.check = true;
+        await Apis.spec();
+        assert.ok(!process.exitCode, 'both files up to date');
+
+        fs.writeFileSync(path.join(dir, 'backend', 'api', 'routes.json'), JSON.stringify({ 'post/admin/other': { AUTH_TYPE: 1 } }));
+        await Apis.spec();
+        assert.strictEqual(process.exitCode, 1, 'a new app route makes the client copy stale');
+    } finally {
+        process.chdir(cwd);
+        server.close();
+        Object.assign(args, saved);
+        process.exitCode = exitCode;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+const withProject = async (projectJson, routesJson, fn) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foctl-spec-project-'));
+    fs.writeFileSync(path.join(dir, 'fo.project.json'), JSON.stringify(projectJson));
+    if (routesJson) {
+        fs.mkdirSync(path.join(dir, 'backend', 'api'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'backend', 'api', 'routes.json'), JSON.stringify(routesJson));
+    }
+    const server = await serveSpec(spec);
+    const saved = { out: args.out, docs: args.docs, check: args.check, public: args.public, client: args.client, to: args.to };
+    const cwd = process.cwd();
+    try {
+        process.chdir(dir);
+        Object.assign(args, { out: undefined, docs: undefined, check: false, public: false, client: undefined, to: undefined });
+        await fn(dir, `http://127.0.0.1:${server.address().port}`);
+    } finally {
+        process.chdir(cwd);
+        server.close();
+        Object.assign(args, saved);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+};
+
+test('api spec: fo.project.json apiSpec sets out, client and docs without flags', async () => {
+    await withProject({ organisation: 'o', app: 'a' }, { 'get/mine': { AUTH_TYPE: 2 } }, async (dir, liveDocs) => {
+        fs.writeFileSync(path.join(dir, 'fo.project.json'), JSON.stringify({ organisation: 'o', app: 'a', apiSpec: { out: 'spec/full.json', client: 'src/shared/api.json', docs: liveDocs } }));
+        fs.mkdirSync(path.join(dir, 'sub'));
+        process.chdir(path.join(dir, 'sub'));
+        await Apis.spec();
+        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'spec/full.json'), 'utf8')).length, 3, 'out is relative to the project');
+        const client = JSON.parse(fs.readFileSync(path.join(dir, 'src/shared/api.json'), 'utf8'));
+        assert.deepStrictEqual(client[client.length - 1], { URL: '/mine', METHOD: 'GET', AUTH_TYPE: 2 });
+
+        args.client = path.join(dir, 'flag.json');
+        await Apis.spec();
+        assert.ok(fs.existsSync(path.join(dir, 'flag.json')), 'a flag wins over the project setting');
+    });
+});
+
+test('api spec --client: without backend/api/routes.json the --to target\'s published routes are used', async () => {
+    const backendApi = require('../core/backend-api');
+    const Backend = require('../core/actions/backend');
+    const original = { fetchRoutes: backendApi.fetchRoutes, appFor: Backend.appFor };
+    const asked = [];
+    Backend.appFor = async (config, name) => { asked.push(name); return { organisation: config.organisation, appName: config.app }; };
+    backendApi.fetchRoutes = async app => ({ 'post/served': { AUTH_TYPE: 1, PROTECTED_API_ROLES: ['admin'] }, 'post/hidden': { AUTH_TYPE: 1, internal: true } });
+    try {
+        await withProject({ organisation: 'o', app: 'a' }, null, async (dir, docs) => {
+            Object.assign(args, { docs, client: 'api.json', to: 'dev' });
+            await Apis.spec();
+            const client = JSON.parse(fs.readFileSync(path.join(dir, 'api.json'), 'utf8'));
+            assert.deepStrictEqual(asked, ['dev']);
+            assert.deepStrictEqual(client.filter(route => !['/user/authorize', '/user/me', '/v2/schedulers'].includes(route.URL)), [{ URL: '/served', METHOD: 'POST', AUTH_TYPE: 1 }]);
+        });
+        await withProject({ organisation: 'o', app: 'a', apiSpec: { client: true, to: 'staging' } }, null, async (dir, docs) => {
+            args.docs = docs;
+            await Apis.spec();
+            assert.strictEqual(asked[asked.length - 1], 'staging', 'apiSpec.to picks the target');
+            assert.ok(fs.existsSync(path.join(dir, '.api', 'api.client.json')), 'apiSpec.client: true writes the default copy');
+            args.to = 'dev';
+            await Apis.spec();
+            assert.strictEqual(asked[asked.length - 1], 'dev', 'a flag wins over apiSpec.to');
+        });
+    } finally {
+        Object.assign(backendApi, { fetchRoutes: original.fetchRoutes });
+        Backend.appFor = original.appFor;
+    }
+});
+
+test('project.validate: apiSpec takes out, client, docs and to only', () => {
+    const project = require('../core/project');
+    const base = { organisation: 'o', app: 'a' };
+    assert.doesNotThrow(() => project.validate({ ...base, apiSpec: { client: 'src/shared/api.json' } }));
+    assert.throws(() => project.validate({ ...base, apiSpec: { clients: 'x' } }), /apiSpec can't have clients/);
+    assert.doesNotThrow(() => project.validate({ ...base, apiSpec: { client: true, to: 'dev' } }));
+    assert.throws(() => project.validate({ ...base, apiSpec: { client: 1 } }), /apiSpec.client must be/);
+    assert.throws(() => project.validate({ ...base, apiSpec: { to: true } }), /apiSpec.to must be/);
+});
