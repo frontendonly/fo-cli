@@ -56,7 +56,7 @@ async function fetchSpec(docsHost) {
 }
 
 // what a client app bundles: routing fields only, matching the server's own client view of /functions
-const CLIENT_FIELDS = ['URL', 'METHOD', 'AUTH_TYPE', 'regex', 'paylad'];
+const CLIENT_FIELDS = ['URL', 'METHOD', 'AUTH_TYPE', 'regex', 'payload'];
 const toClientRoute = route => {
     const ret = {};
     for (const key of CLIENT_FIELDS) if (route[key] !== undefined && route[key] !== null) ret[key] = route[key];

@@ -96,8 +96,8 @@ test('clientRoutes: routing fields only, app routes added, internal ones left ou
         schemas: {}
     });
     assert.deepStrictEqual(apiSpec.clientRoutes(platform, app), [
-        { URL: '/v2/items/:id', METHOD: 'GET', AUTH_TYPE: 1, regex: '/v2/items/([^/]+)$' },
-        { URL: '/admin/x', METHOD: 'POST', AUTH_TYPE: 1 }
+        { URL: '/v2/items/:id', METHOD: 'GET', AUTH_TYPE: 1, regex: '/v2/items/([^/]+)$', payload: { a: 1 } },
+        { URL: '/admin/x', METHOD: 'POST', AUTH_TYPE: 1, payload: { id: {} } }
     ]);
 });
 
